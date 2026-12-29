@@ -5,6 +5,8 @@ import com.willwinder.ugs.designer.entities.Entity;
 import com.willwinder.ugs.designer.entities.EntityGroup;
 import com.willwinder.ugs.designer.entities.cuttable.Cuttable;
 import com.willwinder.ugs.designer.entities.cuttable.CutType;
+import com.willwinder.ugs.designer.entities.cuttable.Group;
+import com.willwinder.ugs.designer.io.PcbImportPreflight;
 import com.willwinder.ugs.designer.io.DesignFileImporter;
 import com.willwinder.ugs.designer.io.ugsd.UgsDesignWriter;
 import com.willwinder.ugs.designer.io.ugsd.UgsDesignReader;
@@ -46,21 +48,28 @@ public final class NVPcbImportAction extends AbstractAction {
         if(files.length==0)return;
         try{
             List<Entity> layers=new ArrayList<>();
+            StringBuilder summary=new StringBuilder("Coordonnées importées (mm), aucune transformation automatique :\n");
             for(File f:files){
                 if(Files.size(f.toPath())>16_000_000)throw new IllegalArgumentException("Fichier trop volumineux : "+f.getName());
+                PcbImportPreflight.check(f.toPath());
                 var imported=DesignFileImporter.readDesign(f,backend.getSettings()).orElseThrow(()->new IllegalArgumentException("Import impossible : "+f.getName()));
-                if(imported.getEntities().isEmpty())throw new IllegalArgumentException("Couche vide : "+f.getName());
-                EntityGroup layer=new EntityGroup();layer.setName(f.getName());
+                if(imported.getEntities().stream().mapToInt(NVPcbImportAction::leafCount).sum()==0)throw new IllegalArgumentException("Couche vide : "+f.getName());
+                Group layer=new Group();layer.setName(f.getName());
                 for(Entity e:imported.getEntities()){disableToolpaths(e);layer.addChild(e);}
                 layers.add(layer);
+                var b=layer.getBounds();
+                summary.append(String.format(java.util.Locale.FRANCE,"%s : X %.3f à %.3f / Y %.3f à %.3f%n",f.getName(),b.getMinX(),b.getMaxX(),b.getMinY(),b.getMaxY()));
             }
+            summary.append("\nVérifier superposition des couches et sens cuivre dessous. Aucun outil n'est activé.");
+            JTextArea bounds=new JTextArea(summary.toString());bounds.setEditable(false);bounds.setRows(Math.min(12,files.length+4));bounds.setColumns(54);
+            if(JOptionPane.showConfirmDialog(null,new JScrollPane(bounds),"Aperçu des dimensions PCB",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
             // Native design format read by UgsOpenSupport. Preserve raw PCB coordinates, do not
             // independently center, mirror, scale, or invert layers. User inspects orientation.
             String serialized="{\"version\":\"1\",\"entities\":"+new UgsDesignWriter().serialize(layers)+"}";
             File design=Files.createTempDirectory("nvpcb-import-").resolve("PCB-import.ugsd").toFile();
             Files.writeString(design.toPath(),serialized);
             var roundtrip=new UgsDesignReader().read(design).orElseThrow();
-            if(roundtrip.getEntities().size()!=layers.size())throw new IllegalStateException("Import incomplet");
+            if(roundtrip.getEntities().size()!=layers.size()||roundtrip.getEntities().stream().mapToInt(NVPcbImportAction::leafCount).sum()!=layers.stream().mapToInt(NVPcbImportAction::leafCount).sum())throw new IllegalStateException("Import incomplet");
             if(backend.isSendingFile()||backend.isConnected()&&!backend.isIdle())throw new IllegalStateException("Machine occupée");
             var fo=FileUtil.toFileObject(design);
             if(fo==null)throw new IllegalStateException("Document Designer indisponible");
@@ -70,6 +79,7 @@ public final class NVPcbImportAction extends AbstractAction {
             open.open();
         }catch(Exception e){JOptionPane.showMessageDialog(null,e.getMessage(),"Import PCB refusé",JOptionPane.ERROR_MESSAGE);}
     }
+    private static int leafCount(Entity e){return e instanceof EntityGroup g?g.getChildren().stream().mapToInt(NVPcbImportAction::leafCount).sum():1;}
     private static void disableToolpaths(Entity e){
         if(e instanceof Cuttable c)c.setCutType(CutType.NONE);
         if(e instanceof EntityGroup g)for(Entity child:g.getChildren())disableToolpaths(child);

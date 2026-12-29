@@ -28,6 +28,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     private final JComboBox<String> profile=new JComboBox<>(new String[]{"CNC 3018","Laser GRBL"});
     private final JLabel profileState=new JLabel("Mode GRBL non lu");
     private final JButton start=new JButton("Lancer NC"), design=new JButton("Importer PCB / SVG…");
+    private final JButton jog=new JButton("Déplacements"), probe=new JButton("Palpeur Z"), scan=new JButton("Carte UGS");
     private BackendAPI backend;
     private SendProgressService counter;
     private final Timer ticker=new Timer(200,e->refresh());
@@ -51,13 +52,16 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         JPanel row=new JPanel(new BorderLayout());file.setFont(file.getFont().deriveFont(Font.BOLD,15f));row.add(file,BorderLayout.CENTER);percent.setFont(percent.getFont().deriveFont(Font.BOLD,24f));percent.setForeground(BLUE);row.add(percent,BorderLayout.EAST);job.add(row,BorderLayout.NORTH);
         progress.setForeground(BLUE);progress.setPreferredSize(new Dimension(120,12));job.add(progress,BorderLayout.CENTER);
         JPanel stats=new JPanel(new GridLayout(2,1,2,2));stats.add(detail);JPanel times=new JPanel(new GridLayout(1,2));times.add(elapsed);times.add(remaining);stats.add(times);job.add(stats,BorderLayout.SOUTH);center.add(job,BorderLayout.CENTER);
-        JPanel buttons=new JPanel(new FlowLayout(FlowLayout.LEADING,6,0));buttons.add(home);buttons.add(pause);buttons.add(cancel);JButton open=new JButton("Ouvrir NC dans UGS…");buttons.add(open);buttons.add(start);buttons.add(design);
+        JPanel buttons=new JPanel(new GridLayout(2,5,5,5));buttons.add(home);buttons.add(pause);buttons.add(cancel);JButton open=new JButton("Ouvrir NC dans UGS…");buttons.add(open);buttons.add(start);buttons.add(design);buttons.add(jog);buttons.add(probe);buttons.add(scan);
         JPanel controls=new JPanel(new BorderLayout(2,2));
         JPanel profiles=new JPanel(new FlowLayout(FlowLayout.LEADING,6,0));
         profiles.add(new JLabel("Profil :"));profiles.add(profile);profiles.add(profileState);
         controls.add(profiles,BorderLayout.NORTH);controls.add(buttons,BorderLayout.SOUTH);
         center.add(controls,BorderLayout.SOUTH);add(center,BorderLayout.CENTER);
         profile.addActionListener(e->refresh());
+        jog.addActionListener(e->openNativeWindow("com.willwinder.ugs.nbp.jog.JogTopComponent"));
+        probe.addActionListener(e->openNativeWindow("com.willwinder.ugs.platform.probe.ProbeTopComponent.renamed"));
+        scan.addActionListener(e->openNativeWindow("com.willwinder.ugs.platform.surfacescanner.AutoLevelerTopComponent"));
         design.addActionListener(e->{
             if(backend!=null && (backend.isSendingFile()||backend.isConnected()&&!backend.isIdle()))return;
             Action action=Actions.forID("File","NVPcbImportAction");
@@ -85,7 +89,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     }
     void detach(){ticker.stop();if(backend!=null)backend.removeUGSEventListener(this);backend=null;counter=null;}
     @Override public void UGSEvent(UGSEvent event){
-        if(event instanceof FileStateEvent f && f.getFileState()==FileState.OPENING_FILE) outcome="";
+        if(event instanceof FileStateEvent f && (f.getFileState()==FileState.OPENING_FILE||f.getFileState()==FileState.FILE_LOADED||f.getFileState()==FileState.FILE_UNLOADED)) outcome="";
         if(event instanceof StreamEvent s) {
             switch(s.getType()){
                 case STREAM_STARTED -> outcome="running";
@@ -102,7 +106,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         boolean matches=mode.equals(profile.getSelectedIndex()==1?"1":"0");
         profileState.setText(!connected?"Déconnecté":mode.isEmpty()?"$32 inconnu — lancement indisponible":"$32="+mode+(matches?" · profil cohérent":" · profil incompatible"));
         profileState.setForeground(matches?new Color(26,120,83):new Color(163,77,24));
-        profile.setEnabled(!running&&!busy);design.setEnabled(!busy&&!running&&(!connected||b.isIdle()));start.setEnabled(!busy&&canLaunch());
+        profile.setEnabled(!running&&!busy);jog.setEnabled(!running&&!busy);probe.setEnabled(!busy&&!running&&profile.getSelectedIndex()==0);scan.setEnabled(probe.isEnabled());design.setEnabled(!busy&&!running&&(!connected||b.isIdle()));start.setEnabled(!busy&&canLaunch());
         state.setText(connected?b.getControllerState().name():"Déconnecté");state.setForeground(connected?new Color(163,224,198):Color.WHITE);
         Position w=connected?b.getWorkPosition():null,m=connected?b.getMachinePosition():null;
         Axis[] axes={Axis.X,Axis.Y,Axis.Z};
@@ -111,7 +115,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         }
         var f=b.getGcodeFile();file.setText(f==null?"Aucun programme NC":f.getName());
         int n=Math.max(0,c.getNumRows()),done=Math.max(0,Math.min(n,c.getNumCompletedRows()));
-        boolean finalIdle="finished".equals(outcome)&&connected&&b.isIdle()&&!running;
+        boolean finalIdle="finished".equals(outcome)&&connected&&b.getControllerState()==com.willwinder.universalgcodesender.listeners.ControllerState.IDLE&&b.isIdle()&&!running;
         int p=PcbProgress.percent(done,n,finalIdle);
         progress.setValue(f==null?0:p);percent.setText(f==null?"—":p+" %");
         String status=running?(b.isPaused()?"En pause":"En cours"):"cancelled".equals(outcome)?"Interrompu":finalIdle?"Terminé":n>0?"Prêt / non confirmé":"En attente";
@@ -120,6 +124,11 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         home.setEnabled(!busy&&connected&&b.isIdle()&&!running);
         pause.setEnabled(!busy&&connected&&b.canPause());cancel.setEnabled(!busy&&connected&&b.canCancel());
         pause.setText(b.isPaused()?"Reprendre":"Pause");
+    }
+    private void openNativeWindow(String id){
+        Action a=Actions.forID("Window",id);
+        if(a!=null)a.actionPerformed(new java.awt.event.ActionEvent(this,0,"open"));
+        else JOptionPane.showMessageDialog(this,"Module UGS indisponible.");
     }
     private String laserMode(){
         var b=backend;
