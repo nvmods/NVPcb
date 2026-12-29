@@ -62,9 +62,9 @@ public class DesignFileImporter {
             new FileFormat("Autodesk CAD (.dxf)", "dxf"),
             new FileFormat("Carbide Create (.c2d)", "c2d"),
             new FileFormat("Eagle (.mnt, .mnb)", "mnt", "mnb"),
-            new FileFormat("Excellon (.drl)", "drl"),
+            new FileFormat("Excellon (.drl, .xln, .exc)", "drl", "xln", "exc"),
             new FileFormat("KiCad (.pos)", "pos"),
-            new FileFormat("Gerber (.gbr)", "gbr"),
+            new FileFormat("Gerber (.gbr, .ger, .gtl, .gbl, etc.)", "gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gko", "gm1", "gml"),
             new FileFormat("UGS design (.ugsd)", "ugsd"),
             new FileFormat("Stereolithography (.stl)", "stl"),
             new FileFormat("Portable Network Graphics (.png)", "png"),
@@ -112,9 +112,9 @@ public class DesignFileImporter {
         } else if (StringUtils.endsWithIgnoreCase(name, "-drl.gbr")) {
             // Treat as a KiCad drill file
             return new GerberReader(true).read(file);
-        } else if (hasExtension(file, "gbr")) {
+        } else if (List.of("gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gko", "gm1", "gml").stream().anyMatch(ext -> hasExtension(file, ext))) {
             return new GerberReader().read(file);
-        } else if (hasExtension(file, "drl")) {
+        } else if (List.of("drl", "xln", "exc").stream().anyMatch(ext -> hasExtension(file, ext))) {
             return new ExcellonReader().read(file);
         } else if (hasExtension(file, "stl")) {
             return new StlReader().read(file);
@@ -150,3 +150,4 @@ public class DesignFileImporter {
         return StringUtils.endsWithIgnoreCase(file.getName(), "." + extension);
     }
 }
+
