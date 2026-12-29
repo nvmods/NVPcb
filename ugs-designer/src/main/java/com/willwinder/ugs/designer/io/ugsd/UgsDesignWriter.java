@@ -182,9 +182,8 @@ public class UgsDesignWriter implements DesignWriter {
     private EntityV1 parseGroup(EntityGroup entity) {
         EntityGroupV1 group = new EntityGroupV1();
         group.setChildren(entity.getChildren().stream()
-                .filter(Cuttable.class::isInstance)
-                .map(Cuttable.class::cast)
                 .map(this::convertToEntity)
+                .filter(java.util.Objects::nonNull)
                 .toList());
         return group;
     }
@@ -236,3 +235,4 @@ public class UgsDesignWriter implements DesignWriter {
                 .toList());
     }
 }
+

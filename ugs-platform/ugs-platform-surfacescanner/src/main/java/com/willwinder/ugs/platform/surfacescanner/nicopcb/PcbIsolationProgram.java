@@ -11,7 +11,7 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Strict R10.4 linear isolation dialect; preview-only planner, no generated motion is sent. */
+/** Strict R10.4 linear isolation dialect; compensation planner; never sends generated motion. */
 public final class PcbIsolationProgram {
     private static final Pattern WORD=Pattern.compile("([A-Z])([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))");
     private static final Set<String> HEADER=Set.of("21","90","17","94","54");
@@ -20,6 +20,9 @@ public final class PcbIsolationProgram {
     private enum Kind { OFF,ON,DWELL,RETRACT,RAPID,PLUNGE,CUT }
     private record Line(Kind kind,double x,double y,double z,double feed) {}
     public record Preview(double depth,double minZ,double maxZ,double safeZ,int compensatedPoints,double maxSegment,double minCutFeed) {}
+    public record Compiled(List<String> commands, Preview preview) {
+        public Compiled { commands=List.copyOf(commands); }
+    }
     private final List<Line> lines;
     private final double minX,maxX,minY,maxY,depth,safe;
     private final int contours;
@@ -71,7 +74,7 @@ public final class PcbIsolationProgram {
                 header=false;need(!stopped,"Command after final M5");
                 switch(code) {
                     case "M3" -> {need(keys.equals(Set.of("S")) && values.get("S")==1000 && !everSpindle && z>0,"M3 S1000 only, above surface");spindle=everSpindle=true;out.add(new Line(Kind.ON,x,y,z,Double.NaN));}
-                    case "G4" -> {need(keys.equals(Set.of("P")) && spindle && z>0 && values.get("P")>=0 && values.get("P")<=10,"Invalid dwell");out.add(new Line(Kind.DWELL,x,y,z,Double.NaN));}
+                    case "G4" -> {need(keys.equals(Set.of("P")) && spindle && z>0 && values.get("P")>=0 && values.get("P")<=10,"Invalid dwell");out.add(new Line(Kind.DWELL,x,y,z,values.get("P")));}
                     case "G0" -> {
                         if(keys.equals(Set.of("Z"))) {
                             z=values.get("Z");need(z>=.5&&z<=10,"Retract Z outside profile");
@@ -105,7 +108,8 @@ public final class PcbIsolationProgram {
         need(hiX-loX>EPS&&hiY-loY>EPS,"Degenerate XY bounds");
         return new PcbIsolationProgram(out,loX,hiX,loY,hiY,depth,safe,plunges,sha256(source));
     }
-    public Preview preview(PcbSession session,double cutDepth) {
+    public Preview preview(PcbSession session,double cutDepth) { return compile(session,cutDepth,false).preview(); }
+    public Compiled compile(PcbSession session,double cutDepth,boolean dryRun) {
         need(Double.isFinite(cutDepth)&&cutDepth>=.005&&cutDepth<=.1,"Invalid isolation depth");session.validateProgram(this);
         PcbHeightMap map=session.map();double clearance=Math.ceil(Math.max(safe,map.maxHeight()+2)*10000)/10000;
         for(double x:new double[]{minX,maxX})for(double y:new double[]{minY,maxY}){
@@ -113,11 +117,14 @@ public final class PcbIsolationProgram {
         }
         double x=Double.NaN,y=Double.NaN,z=Double.NaN,minZ=Double.POSITIVE_INFINITY,maxZ=Double.NEGATIVE_INFINITY,maxSeg=0,minFeed=Double.POSITIVE_INFINITY;
         int points=0;
+        List<String> commands=new ArrayList<>();
+        commands.add("G21 G90 G17 G94");commands.add("G54");
+        commands.add("M5");
         for(Line l:lines){
             switch(l.kind()){
-                case RETRACT -> z=clearance;
-                case RAPID -> {need(z==clearance,"Unsafe rapid plane");x=l.x();y=l.y();session.checkWork(x,y,z);}
-                case PLUNGE -> {z=map.height(x,y)-cutDepth;session.checkWork(x,y,z);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);}
+                case RETRACT -> {z=clearance;commands.add("G0 Z"+fmt(z));}
+                case RAPID -> {need(z==clearance,"Unsafe rapid plane");x=l.x();y=l.y();session.checkWork(x,y,z);commands.add("G0 X"+fmt(x)+" Y"+fmt(y));}
+                case PLUNGE -> {z=map.height(x,y)-cutDepth;session.checkWork(x,y,z);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);if(!dryRun)commands.add("G1 Z"+fmt(z)+" F"+fmt(l.feed()));}
                 case CUT -> {
                     for(var p:map.compensatedSegment(x,y,l.x(),l.y(),cutDepth)){
                         session.checkWork(p.x(),p.y(),p.z());
@@ -125,15 +132,19 @@ public final class PcbIsolationProgram {
                         double f=dz>EPS?Math.min(l.feed(),30*Math.hypot(dx,dz)/dz):l.feed();
                         need(f>=1,"Slope exceeds profile");minFeed=Math.min(minFeed,f);
                         maxSeg=Math.max(maxSeg,dx);minZ=Math.min(minZ,p.z());maxZ=Math.max(maxZ,p.z());
+                        commands.add("G1 X"+fmt(p.x())+" Y"+fmt(p.y())+" Z"+fmt(dryRun?clearance:p.z())+" F"+fmt(f));
                         x=p.x();y=p.y();z=p.z();need(++points<=MAX_LINES,"Too many compensated points");
                     }
                 }
-                default -> { /* no geometry for spindle/dwell */ }
+                case ON -> {if(!dryRun)commands.add("M3 S1000");}
+                case DWELL -> {if(!dryRun)commands.add("G4 P"+fmt(l.feed()));}
+                case OFF -> commands.add("M5");
             }
         }
         need(z==clearance,"Program does not end at clearance");
-        return new Preview(cutDepth,minZ,maxZ,clearance,points,maxSeg,minFeed);
+        return new Compiled(commands,new Preview(cutDepth,minZ,maxZ,clearance,points,maxSeg,minFeed));
     }
+    private static String fmt(double v){return String.format(Locale.ROOT,"%.4f",v);}
     private static String sha256(String s){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
     private static void need(boolean valid,String message){if(!valid)throw new IllegalArgumentException(message);}
     public double minX(){return minX;}public double maxX(){return maxX;}public double minY(){return minY;}public double maxY(){return maxY;}

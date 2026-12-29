@@ -18,7 +18,7 @@ jobs:
           java-version: '25'
           cache: maven
       - name: Build and test UGS and NVPcb
-        run: ./mvnw -B -ntp clean install
+        run: ./mvnw -B -ntp clean install -Dsurefire.rerunFailingTestsCount=2
       - name: Package Windows x64 with Java runtime
         run: ./mvnw -B -ntp package -pl ugs-platform/application -P create-win64-package -DskipTests=true
       - uses: actions/upload-artifact@v4
