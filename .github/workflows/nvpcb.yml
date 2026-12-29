@@ -1,0 +1,28 @@
+name: NVPcb - build and package Windows
+on:
+  push:
+    branches: ['nvpcb-r*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'nvmods/NVPcb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build and test UGS and NVPcb
+        run: ./mvnw -B -ntp clean install
+      - name: Package Windows x64 with Java runtime
+        run: ./mvnw -B -ntp package -pl ugs-platform/application -P create-win64-package -DskipTests=true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NVPcb-Windows-x64-${{ github.ref_name }}
+          path: ugs-platform/application/target/win64-ugs-platform-app-*.zip
+          if-no-files-found: error
