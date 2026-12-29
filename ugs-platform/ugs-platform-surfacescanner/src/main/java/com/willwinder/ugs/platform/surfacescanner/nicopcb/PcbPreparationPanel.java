@@ -23,6 +23,9 @@ final class PcbPreparationPanel extends JPanel {
     private final JButton calculate=new JButton("Calculer les passes");
     private final JButton export=new JButton("Exporter NC compensé…");
     private final JButton dry=new JButton("Exporter parcours à vide…");
+    private final JComboBox<String> finishMode=new JComboBox<>(new String[]{"Perçage 1,6 mm","Détourage doux / peau 0,2 mm"});
+    private final JButton finishExport=new JButton("NC de finition compensé…");
+    private final JButton finishDry=new JButton("Finition à vide…");
     private final JCheckBox multi=new JCheckBox("Passes successives",true);
     private final JSpinner previous=new JSpinner(new SpinnerNumberModel(0.0,0.0,0.1,0.005));
     private final JSpinner target=new JSpinner(new SpinnerNumberModel(0.04,0.005,0.1,0.005));
@@ -43,11 +46,13 @@ final class PcbPreparationPanel extends JPanel {
         addField(fields,c,"Pas maximal (mm)",step);
         c.gridy++;c.gridx=0;c.gridwidth=2;JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEADING,4,0));
         actions.add(calculate);actions.add(export);actions.add(dry);fields.add(actions,c);
+        c.gridy++;JPanel finishing=new JPanel(new FlowLayout(FlowLayout.LEADING,4,0));
+        finishing.add(finishMode);finishing.add(finishExport);finishing.add(finishDry);fields.add(finishing,c);
         add(fields,BorderLayout.NORTH);
         report.setEditable(false);report.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));report.setLineWrap(false);
         report.setText("Charge le fichier NC original (pas un fichier déjà compensé),\npuis sa carte R10.4.\n\nLa carte chargée n'est pas revalidée sur la machine.\nCe panneau ne pilote ni la broche, ni le palpeur.\nLe DRO, les mouvements, le homing et le palpage UGS restent disponibles.");
         JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(report),mapPanel);split.setResizeWeight(.54);split.setContinuousLayout(true);add(split,BorderLayout.CENTER);
-        ncButton.addActionListener(e->chooseNc());mapButton.addActionListener(e->chooseMap());calculate.addActionListener(e->doCalculate());export.addActionListener(e->doExport(false));dry.addActionListener(e->doExport(true));
+        ncButton.addActionListener(e->chooseNc());mapButton.addActionListener(e->chooseMap());calculate.addActionListener(e->doCalculate());export.addActionListener(e->doExport(false));dry.addActionListener(e->doExport(true));finishExport.addActionListener(e->exportFinish(false));finishDry.addActionListener(e->exportFinish(true));
         multi.addActionListener(e->{refresh();invalidatePreview();});
         for(JSpinner spinner:new JSpinner[]{previous,target,step}){spinner.setEditor(new JSpinner.NumberEditor(spinner,"0.000"));spinner.addChangeListener(e->invalidatePreview());}
         refresh();
@@ -128,9 +133,32 @@ final class PcbPreparationPanel extends JPanel {
             }.execute();
         }catch(Exception e){showError(e);}
     }
+    private void exportFinish(boolean dryRun){
+        if(busy||program==null||session==null||session.simulated())return;
+        try{
+            session.validateProgram(program);
+            boolean drill=finishMode.getSelectedIndex()==0;
+            Path origin=choose("NC original de finition","nc","gcode","tap");if(origin==null)return;
+            String msg=(drill?"Perçage : vérifier PCB 1,6 mm, profondeur 1,8 mm et martyr.":"Détourage : parcours doux <= 0,15 mm, profondeur <= 1,4 mm ; peau nominale 0,2 mm.")
+                +" Le NC doit appartenir au même PCB. Revalider la carte et référencer l'outil monté avec G54 Z avant usage. Pas de lancement automatique.";
+            if(JOptionPane.showConfirmDialog(this,msg,"Finition",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+            JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new java.io.File("NVPCB_"+(drill?"percage":"detourage")+(dryRun?"_a_vide":"_compense")+".nc"));
+            if(chooser.showSaveDialog(this)!=JFileChooser.APPROVE_OPTION)return;
+            Path destination=chooser.getSelectedFile().toPath();
+            PcbSession grid=session;setBusy(true);
+            new SwingWorker<PcbFinishingProgram.Compiled,Void>(){
+                protected PcbFinishingProgram.Compiled doInBackground() throws Exception{
+                    var job=PcbFinishingProgram.read(origin,drill?PcbFinishingProgram.Mode.DRILL:PcbFinishingProgram.Mode.OUTLINE_SKIN).compile(grid,dryRun);
+                    List<String> lines=new ArrayList<>(List.of("(NVPcb R05 - same PCB and freshly referenced tool required)","(Verify G54 and disable other autolevel compensation)"));
+                    lines.addAll(job.commands());Files.write(destination,lines,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);return job;
+                }
+                protected void done(){try{var job=get();report.setText(String.format(Locale.FRANCE,"Export : %s%n%d opérations, %d lignes%nProfondeur maximale %.3f mm%nAucun lancement machine.",destination,job.operations(),job.commands().size(),job.maximumDepth()));}catch(Exception e){showError(e);}finally{setBusy(false);}}
+            }.execute();
+        }catch(Exception e){showError(e);}
+    }
     private static String number(double value){return String.format(Locale.FRANCE,"%.3f",value);}
     private void setBusy(boolean b){busy=b;refresh();}
-    private void refresh(){ncButton.setEnabled(!busy);mapButton.setEnabled(!busy);calculate.setEnabled(!busy&&program!=null&&session!=null);export.setEnabled(!busy&&program!=null&&session!=null&&!session.simulated());dry.setEnabled(!busy&&program!=null&&session!=null&&!session.simulated());multi.setEnabled(!busy);previous.setEnabled(!busy&&multi.isSelected());step.setEnabled(!busy&&multi.isSelected());target.setEnabled(!busy);}
+    private void refresh(){ncButton.setEnabled(!busy);mapButton.setEnabled(!busy);calculate.setEnabled(!busy&&program!=null&&session!=null);export.setEnabled(!busy&&program!=null&&session!=null&&!session.simulated());dry.setEnabled(!busy&&program!=null&&session!=null&&!session.simulated());finishMode.setEnabled(!busy);finishExport.setEnabled(!busy&&program!=null&&session!=null&&!session.simulated());finishDry.setEnabled(finishExport.isEnabled());multi.setEnabled(!busy);previous.setEnabled(!busy&&multi.isSelected());step.setEnabled(!busy&&multi.isSelected());target.setEnabled(!busy);}
     private void invalidatePreview(){if(!busy){report.setText("Paramètres modifiés : recalculer les passes.\nAucune commande machine n'est envoyée.");}}
     private void showError(Exception ex){Throwable cause=ex instanceof ExecutionException&&ex.getCause()!=null?ex.getCause():ex;report.setText("Calcul / lecture refusé :\n"+cause.getMessage()+"\n\nAucune commande machine envoyée.");}
 }

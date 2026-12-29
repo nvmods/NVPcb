@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Read the NicoPCB R10.4 schema 1 format. No session is promoted to a live machine state. */
 public final class PcbSessionReader {
@@ -44,10 +46,20 @@ public final class PcbSessionReader {
             PcbSession.require(d.isJsonPrimitive() && d.getAsJsonPrimitive().isString(),"Invalid digest");
             digest=d.getAsString();
         }
+        List<PcbHeightMap.Point> perimeter=new ArrayList<>();
+        if(obj.has("edge_map")&&!obj.get("edge_map").isJsonNull()){
+            JsonArray edge=array(obj.get("edge_map"));
+            PcbSession.require(edge.size()<=100,"Too many edge nodes");
+            for(JsonElement point:edge){
+                double[] p=values(array(point));
+                PcbSession.require(p.length==3,"Invalid edge point");
+                perimeter.add(new PcbHeightMap.Point(p[0],p[1],p[2]));
+            }
+        }
         return new PcbSession(new PcbHeightMap(x,y,z),values(array(obj.get("offset"))),values(array(obj.get("travel"))),
                 num(obj.get("top")),num(obj.get("bottom")),bool(obj.get("simulated")),digest,
                 values(array(obj.get("reference_samples"))),num(obj.get("reference_final")),
-                obj.has("last_depth")?num(obj.get("last_depth")):0);
+                obj.has("last_depth")?num(obj.get("last_depth")):0,perimeter);
     }
     private static JsonArray array(JsonElement e) {
         PcbSession.require(e!=null && e.isJsonArray(),"Missing or invalid array");return e.getAsJsonArray();

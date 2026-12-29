@@ -688,7 +688,11 @@ public class GrblControllerTest {
     public void cancelSendOnDoorStateShouldCancelCommandAndIssueReset() throws Exception {
         this.mgc = new MockGrblCommunicator();
         GrblController instance = initializeAndConnectController(VERSION_GRBL_1_1F);
+        // Status reports are fed synchronously below. Keep the status listener enabled,
+        // but do not let the Swing polling timer inject extra '?' bytes into this test.
+        instance.setStatusUpdateRate(60_000);
         instance.setStatusUpdatesEnabled(true);
+        try {
         instance.rawResponseHandler("<Door|MPos:0.000,0.000,0.000|FS:0,0|Pn:XYZ>");
         mgc.sentBytes.clear();
 
@@ -713,6 +717,9 @@ public class GrblControllerTest {
         assertEquals(0, mgc.numPauseSendCalls);
         assertEquals(4, mgc.sentBytes.size());
         assertEquals(Byte.valueOf(GRBL_RESET_COMMAND), mgc.sentBytes.get(3));
+        } finally {
+            instance.setStatusUpdatesEnabled(false);
+        }
     }
 
     private void sendStuff(GrblController instance) throws Exception {
@@ -1441,3 +1448,4 @@ public class GrblControllerTest {
         return instance;
     }
 }
+

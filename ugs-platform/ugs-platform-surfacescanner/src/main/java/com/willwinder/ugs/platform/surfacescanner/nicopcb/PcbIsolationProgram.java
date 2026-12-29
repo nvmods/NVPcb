@@ -51,7 +51,7 @@ public final class PcbIsolationProgram {
         for(String original:source.split("\\R",-1)) {
             index++;
             try {
-                String s=original.split(";",2)[0].replaceAll("\\([^()]*\\)","").strip().toUpperCase(Locale.ROOT);
+                String s=original.replaceAll("\\([^()]*\\)","").split(";",2)[0].strip().toUpperCase(Locale.ROOT);
                 need(!s.contains("(")&&!s.contains(")"),"Malformed comment");
                 if(s.isEmpty()) continue;
                 s=s.replaceAll("\\s+","");Matcher matcher=WORD.matcher(s);List<String> letters=new ArrayList<>(),words=new ArrayList<>();int end=0;

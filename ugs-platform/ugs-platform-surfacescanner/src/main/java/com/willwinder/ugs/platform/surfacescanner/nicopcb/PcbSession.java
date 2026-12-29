@@ -3,6 +3,7 @@ package com.willwinder.ugs.platform.surfacescanner.nicopcb;
 
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.List;
 
 /** A saved grid, expressed in the work coordinate frame. Never means a live machine is referenced. */
 public final class PcbSession {
@@ -12,10 +13,16 @@ public final class PcbSession {
     private final boolean simulated;
     private final String programDigest;
     private final double lastDepth;
+    private final PcbEdgeMap edgeMap;
 
     public PcbSession(PcbHeightMap map, double[] offset, double[] travel,
                       double top, double bottom, boolean simulated, String programDigest,
                       double[] referenceSamples, double referenceFinal, double lastDepth) {
+        this(map,offset,travel,top,bottom,simulated,programDigest,referenceSamples,referenceFinal,lastDepth,List.of());
+    }
+    public PcbSession(PcbHeightMap map,double[] offset,double[] travel,double top,double bottom,
+                      boolean simulated,String programDigest,double[] referenceSamples,double referenceFinal,
+                      double lastDepth,List<PcbHeightMap.Point> perimeter) {
         this.map = Objects.requireNonNull(map, "Map required");
         this.offset = vector(offset);
         this.travel = vector(travel);
@@ -36,6 +43,7 @@ public final class PcbSession {
         this.lastDepth = lastDepth;
         for (double x : map.xCoordinates()) for (double y : map.yCoordinates())
             checkWork(x,y,map.height(x,y));
+        this.edgeMap=perimeter.isEmpty()?null:new PcbEdgeMap(perimeter,this);
     }
 
     static void require(boolean valid,String message) {
@@ -65,5 +73,6 @@ public final class PcbSession {
     public double[] travel() { return travel.clone(); }
     public boolean simulated() { return simulated; }
     public double lastDepth() { return lastDepth; }
+    PcbEdgeMap edgeMap(){return edgeMap;}
     public boolean hasProgramDigest() { return programDigest!=null; }
 }
