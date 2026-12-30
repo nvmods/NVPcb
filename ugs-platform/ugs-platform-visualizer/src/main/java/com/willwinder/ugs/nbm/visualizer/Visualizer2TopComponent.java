@@ -42,7 +42,7 @@ import java.awt.Color;
 @TopComponent.Description(
         preferredID = "VisualizerTopComponent"
 )
-@TopComponent.Registration(mode = com.willwinder.ugs.nbp.lib.Mode.EDITOR_SECONDARY, openAtStartup = true)
+@TopComponent.Registration(mode = com.willwinder.ugs.nbp.lib.Mode.EDITOR_SECONDARY, openAtStartup = false)
 @ActionID(category = Visualizer2TopComponent.VisualizerCategory, id = Visualizer2TopComponent.VisualizerActionId)
 @ActionReference(path = Visualizer2TopComponent.VisualizerWindowPath)
 @TopComponent.OpenActionRegistration(

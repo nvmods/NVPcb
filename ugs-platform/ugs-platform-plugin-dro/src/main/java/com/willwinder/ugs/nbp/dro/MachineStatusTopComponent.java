@@ -43,7 +43,7 @@ import javax.swing.*;
 )
 @TopComponent.Registration(
         mode = Mode.LEFT_TOP,
-        openAtStartup = true,
+        openAtStartup = false,
         position = 100
 )
 @ActionID(

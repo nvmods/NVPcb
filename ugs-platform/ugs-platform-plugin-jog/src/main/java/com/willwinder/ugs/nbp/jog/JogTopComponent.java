@@ -51,7 +51,7 @@ import java.awt.BorderLayout;
 )
 @TopComponent.Registration(
         mode = Mode.LEFT_BOTTOM,
-        openAtStartup = true,
+        openAtStartup = false,
         position = 5000)
 @ActionID(
         category = JogTopComponent.CATEGORY,
