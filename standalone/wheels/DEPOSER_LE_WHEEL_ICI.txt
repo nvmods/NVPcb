@@ -1,0 +1,4 @@
+Option hors ligne : télécharger le fichier pyserial-3.5-py2.py3-none-any.whl
+depuis https://pypi.org/project/pyserial/3.5/#files sur un PC maintenu,
+puis le copier dans ce dossier. Le script INSTALLER_PYSERIAL.bat le
+détectera et utilisera pip sans accès réseau.

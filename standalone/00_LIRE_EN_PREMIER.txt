@@ -1,0 +1,60 @@
+NVPcb R11 - atelier PCB autonome / GRBL 1.1
+==========================================
+
+OPTION A : application Windows portable (recommandee)
+Decompresser L'INTEGRALITE de l'archive dans un dossier utilisateur modifiable.
+Double-cliquer NVPcb.exe ; conserver le dossier _internal a cote.
+Python, Tkinter et PySerial sont deja embarques. Pas de Java ni UGS.
+Si SmartScreen affiche un avertissement, verifier la provenance du paquet
+GitHub nvmods/NVPcb avant de l'executer. L'executable n'est pas signe.
+
+OPTION B : sources Python
+Sous Windows 10 64 bits, installer Python 3.13 64 bits depuis
+https://www.python.org/downloads/windows/
+Choisir le programme d'installation complet, Tcl/Tk + pip, Add python.exe to PATH.
+Decompresser les sources ; double-cliquer INSTALLER.bat puis LANCER.bat.
+Le premier script cree .venv et installe uniquement pyserial==3.5 (PyPI).
+Il peut aussi utiliser le wheel officiel depose dans wheels.
+Pour tester hors machine : TESTER.bat.
+L'ancien code est compatible Python 3.7+, mais Windows 7 et Python 3.7/3.8
+ne sont plus securises et le paquet portable cible Windows 10/11 x64.
+
+MIGRATION R10.4
+Le moteur controller.py, les modules de compensation, les NC exemples
+et leurs empreintes sont identiques au ZIP R10.4 distribue. Seul grbl.py
+ajoute une notification passive des rapports deja recus ; homing, commandes,
+delais, alarmes, limites, palpage, flux et ecritures d'offset inchanges.
+Ne jamais connecter UGS, gSender, Candle ou LightBurn au meme port.
+Retrouver les cartes en copiant sessions/ depuis l'ancienne R10.4 dans
+le dossier de NVPcb.exe (ou du script NicoPCB.py). Ne pas copier un
+fichier de carte en supposant qu'il correspond au montage : ouvrir le NC
+original exact, charger la carte, homing et controle court selon R10.4.
+Ne refaire les zeros que si le montage ou la reference l'exige.
+Le port COM36 est le defaut historique. Choisir le port reel.
+Le moteur ne modifie aucun parametre GRBL a la connexion.
+En cas de probleme de homing : conserver journal_grbl.log, verifier les
+entrees XYZ/P et la mecanique ; ne pas desactiver les limites.
+
+INTERFACE
+Gauche : position piece et machine, homing, deplacements, zero XY/Z.
+Centre : NC original (pas un apercu des ordres compenses) / carte Z,
+point orange = derniere position GRBL recue, avancement et duree ecoulee.
+Le pourcentage d'usinage compte les commandes acquittees et reste a
+99 % tant que la fin (Idle, offsets controles) n'est pas confirmee.
+Pendant le homing, la position n'est actualisee qu'aux rapports existants.
+Droite : cartographie, gravure, outils de perçage/detourage Carrefour.
+Les sections sont independantes; les validations machine R10.4 restent.
+Les panneaux de commande sont defilables.
+Les fonctions GRBL generiques, import CAM Gerber/Excellon, SVG et laser
+de l'ancien fork UGS ne sont pas incluses dans cette premiere version
+autonome. Utiliser un NC isolation prepare et conforme au parseur R10.4 ;
+finitions limitees aux fichiers Carrefour authentifies fournis.
+Pas de pause/reprise temps reel : l'arret logiciel R10.4 reste disponible.
+Il ne remplace jamais l'arret materiel.
+Le mode simulation ne permet ni usinage ni export reel.
+
+PREMIER ESSAI
+Machine deconnectee : ouvrir exemples/00_Test_20x10_Z30um.nc, simulation.
+Puis machine sans outil et sans clips, homing sous surveillance.
+Reprendre la procedure habituelle de R10.4 (voir HISTORIQUE_R10_4.txt).
+Aucun essai materiel reel de la R11 n'a ete effectue pendant le developpement.

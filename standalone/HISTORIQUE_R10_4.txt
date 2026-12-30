@@ -1,0 +1,380 @@
+NICOPCB R10.4 - CNC 3018 / GRBL 1.1f
+Windows 7, Python 3.7 + Tkinter + pyserial (même installation que R03).
+Décompresser l'intégralité du ZIP dans un nouveau dossier.
+Lancer LANCER.bat. Si Python et pyserial fonctionnaient avec R03/R04,
+ne rien réinstaller. Copier PYTHON_CHEMIN.txt si nécessaire.
+Port COM36 par défaut. Ne pas connecter gSender et NicoPCB simultanément.
+
+NOUVEAU R10.4 — DÉTOURAGE DOUX ET REPRISE DU PREMIER PASSAGE
+- Le 08 est identique au 07 en XY, peau nominale de 0,20 mm et 4 attaches.
+  10 passes : profondeur maximale de chaque incrément 0,15 mm, jusqu'à
+  1,40 mm. Avance XY F60, plongée F10, broche S1000. Paramètres réellement
+  appliqués dans le NC compensé. Les autres fichiers ne changent pas.
+- Si l'on a arrêté le 07/08 pendant la PREMIÈRE passe : inspecter fraise,
+  pince, coupleur, fixation, plaque et support. En cas de déplacement,
+  perte de référence mécanique ou détourage plus profond, ne pas reprendre
+  avec cette procédure. Ne jamais repalper le sillon.
+- Copier sessions depuis R10.3 dans R10.4. Ouvrir le NC original 01,
+  charger Dernière carte, reconnecter et faire le homing si nécessaire sans
+  refaire les zéros. Outils / suite : Reprendre usinage interrompu. Le 08
+  est sélectionné automatiquement. Confirmer l'arrêt pendant le premier
+  passage et plaque intacte. La carte et les 22 points sont conservés.
+- Si la fraise est inchangée et G54 XYZ identique, cliquer Oui à Même fraise.
+  Ne pas palper à nouveau la longueur d'outil. Reconnecter les clips,
+  tester si non validés après reconnexion, puis Recontrôler carte :
+  3 points intérieurs sur cuivre intact (2 contacts chacun), sans changer
+  le G54. Si une nouvelle fraise est nécessaire, utiliser la référence outil
+  sur cuivre intérieur. En cas d'écart, ne pas usiner.
+- Retirer les deux clips, parcours à vide recommandé ; Lancer l'opération.
+  Reprise depuis le début à 0,15 mm ; ne pas supposer que le logiciel sait
+  où l'arrêt s'est produit. Conserver l'arrêt matériel accessible.
+  Si l'outil force toujours, arrêter et revoir la mécanique et les paramètres.
+- Peau nominale seulement : vérifier épaisseur, fixation et aspiration.
+  Aucun changement des alarmes ou des réglages GRBL.
+
+FONCTIONS CONSERVÉES DE R10.3 — MARGE OUTIL AUTOMATIQUE ET CONTRÔLE FINAL DU CONTOUR
+- Marge max outil = 10 mm par défaut (modifiable). Si elle dépasse la
+  course Z restante, elle est réduite automatiquement à la limite machine
+  prudente, sans modifier la valeur saisie. L’ancienne confirmation affiche
+  les deux valeurs. Aucun mouvement supplémentaire ni nouvelle tentative
+  automatique après une alarme ; si moins de 0,5 mm disponible, vérifier
+  la sortie de l’outil. Ne jamais dépasser la course Z.
+- Le 23e contact (retour au premier point) vérifie la fermeture de la
+  cartographie périphérique avec une tolérance de ±0,050 mm, cohérente
+  avec le profil de finition. La gravure, le zéro outil et la vérification
+  de répétabilité des contacts précis restent à 0,010 mm.
+- Journal de chaque point, Z initial, Z final et dérive signée réelle.
+  La progression ne passe à 100 % qu'après validation du 23e contact.
+- Une dérive au-delà de 0,050 mm invalide le contour. Après vérification
+  du Z dégagé, de l'état Idle, des entrées et du G54, cette seule erreur
+  de précision ne coupe plus la connexion ni le homing. Inspecter
+  la fixation et le cuivre, Recontrôler carte, puis compléter le contour.
+- Aucun changement des NC, de la profondeur de 1,40 mm du mode peau,
+  des réglages GRBL ni de la gestion des vraies alarmes. Le maillage de
+  gravure sauvegardé est conservé. Pour reprendre après l'arrêt de R10.2,
+  recopier sessions, ouvrir le même NC, reconnecter et faire le homing,
+  référencer la fraise montée, compléter le contour.
+- Une tolérance de fermeture ne garantit pas l'épaisseur de peau :
+  vérifier la plaque, la fixation et le martyr. Essai matériel requis.
+
+FONCTIONS CONSERVÉES DE R10.2 — CONTACT ET ARRÊT RAPIDE DISTINGUÉS
+- Après PRB:1, GRBL peut signaler un MPos Z d'arrêt différent du Z du
+  contact. La recherche initiale accepte uniquement un déplacement Z
+  d'arrêt dans la trajectoire, borné à 0,25 mm vers le bas et 0,05 mm
+  vers le haut, XY inchangé. Les limites XYZ, erreurs GRBL et courses
+  restent contrôlées. La tolérance de précision n'est pas modifiée.
+- Journal : PRB, MPos arrêt, différence Z et Pn sont affichés après chaque
+  contact, pour identifier un éventuel écart ou une entrée active.
+- Remontée de 1 mm puis trois contacts précis à F10. Seuls ces trois
+  contacts servent au calcul G54 Z ; répétabilité <=0,010 mm et
+  contrôle des trois points du maillage inchangés.
+- F recherche par défaut 70 mm/min, interface 20–100 ; commencer à
+  vitesse modérée sur un outil fragile, ne pas utiliser la vitesse
+  maximale de l'axe pour un contact. Aucune nouvelle confirmation.
+- Attention : une forte course après contact peut déjà avoir abîmé
+  la pointe ; le contrôle logiciel ne peut pas empêcher l'effort
+  physique intervenu avant l'arrêt. Tester sous surveillance.
+
+FONCTIONS CONSERVÉES DE R10.1 — RECHERCHE RAPIDE / PRÉCISION LENTE
+- ALARM:5 signifie que GRBL n’a pas constaté de contact dans la course
+  programmée. Ce n’est pas un délai de réponse. Ne pas recommencer à
+  l’aveugle. Vérifier course Z réelle, coupleur, sortie du foret et
+  continuité jusqu’au cuivre.
+- F recherche = 70 mm/min par défaut (20–100 réglables), puis TROIS
+  contacts précis à F10 par défaut (le réglage fin reste dans Déplacer).
+  Le premier contact rapide ne participe jamais au calcul du zéro.
+- Marge max mm : 10 par défaut depuis R10.3, modifiable sous l’ancien
+  contact, plafonnée automatiquement à la course disponible. Une seule confirmation affiche la
+  distance maximale de recherche avant la descente.
+  Aucun prolongement ni nouvelle recherche automatique après une alarme.
+  Si la pointe était encore à plusieurs mm à la fin de la recherche,
+  vérifier d’abord la longueur de sortie du foret et la course mécanique ;
+  ne pas forcer une recherche plus basse en cas de déplacement incertain.
+
+FONCTIONS CONSERVÉES DE R10 — PALPAGE OUTIL DEPUIS LE Z DU HOMING
+- Copier le dossier sessions de la version précédente (ou Lire carte sur son JSON). Ouvrir
+  le NC original, connecter, faire Homing ; ne pas refaire les zéros.
+- Si un perçage est interrompu, choisir son NC dans Outils/suite, puis
+  Reprendre usinage interrompu. Il repartira du premier trou.
+- Choisir l'outil voulu, monter le bon foret/fraise, retirer les clips.
+  Cliquer Position référence (ou Palper outil depuis Z haut : si XY
+  n'est pas au bon point, le logiciel propose d'y aller).
+- La machine rejoint le point de cuivre connu à Z haut machine après
+  dégagement du fin de course Z (Z=-1 avec le réglage actuel $27=1).
+  Ne PAS descendre Z à la main. Clips reliés à l'outil et au cuivre nu
+  réellement conducteur, vérifier que les fils ne gênent pas les axes.
+  Tester les clips uniquement si nécessaire, puis cliquer
+  Palper outil depuis Z haut.
+- Première recherche G38.2 à F70 par défaut, depuis Z haut jusqu'à
+  l'ancien contact moins la marge réglable (10 mm par défaut depuis R10.3,
+  minimum 0,5 mm, plafonnée selon la course validée). Pas de descente à G0 vers l'ancien Z.
+  Après le contact : remontée de 1 mm, trois mesures courtes à F10,
+  répétabilité <=0,010 mm. Recalage G54 Z seulement, puis contrôle
+  des 3 points du maillage existant comme R09.
+- Si aucun contact, entrée active ou liaison perdue : arrêt, aucune
+  reprise automatique. Ne pas augmenter la marge aveuglément ; vérifier
+  la continuité jusqu'au cuivre, la longueur de sortie de l'outil et
+  la course disponible. Un palpeur mal relié n'empêche pas physiquement
+  le foret de toucher le cuivre. Surveiller la descente, arrêt matériel
+  accessible. Aucune modification du réglage GRBL.
+- Les limites de précision, les cartes, l'historique de perçage, le zéro
+  XY et les NC sont inchangés. Le premier zéro Z sur une plaque NEUVE
+  (onglet Déplacer) reste un palpage court manuel, faute de carte de
+  hauteur connue permettant de borner la recherche depuis le haut.
+- Tests avec simulateur seulement ; première utilisation réelle à
+  surveiller. Le palpage depuis Z haut n'est pas un nouveau homing.
+
+FONCTIONS CONSERVÉES DE R09 — FINS DE COURSE ET RESPONSABILITÉ GRBL
+- $20=1 : limites logicielles calculées par GRBL. $21=1 : arrêt physique
+  par GRBL sur fin de course. Le dernier relevé de la machine était $21=0.
+  NicoPCB ne modifie aucun paramètre du contrôleur.
+- En perçage réel avec $21=1 vérifié, les rapports Pn:X/Y/Z pendant
+  les mouvements de perçage sont journalisés sans arrêt redondant.
+  Toute alarme/erreur GRBL, état inattendu, position finale incorrecte
+  ou contact P reste bloquant. Contrôles de préparation et fin conservés.
+- Si $21=0, uniquement pour un mouvement vertical avec broche S1000,
+  XY fixe et au moins 10 mm des limites X/Y : une impulsion X/Y est
+  tolérée jusqu'à 0,30 s ; aucun nouveau bloc n'est envoyé tant que
+  l'entrée reste active. Une entrée persistante, Z ou P arrête le travail.
+  Les déplacements XY et les autres usinages restent stricts.
+- Ce filtre ne répare pas les parasites électriques et ne remplace ni
+  les limites physiques correctement câblées, ni l'arrêt matériel.
+  Vérifier câblage, fixation, dégagement, et tenir les deux clips retirés.
+  Ne pas exploiter la machine avec un câblage ou fin de course défectueux.
+- Reprendre le JSON récent de R07/R08 ; homing, reprise de perçage,
+  référence du foret et contrôle court selon la procédure existante.
+  La reprise redémarre encore le fichier de perçage depuis le début :
+  inspecter les trous avant de relancer. Ne pas modifier le fichier NC.
+- Aucun changement des avances, profondeurs, fichiers NC ou cartes.
+  Validé en simulation uniquement ; essai matériel restant à effectuer.
+
+FONCTIONS CONSERVÉES DE R08 — DÉTOURAGE AVEC PEAU RÉSIDUELLE
+- Dans Outils/Suite, choisir 07_Detourage_Peau0p2_Fraise2mm.nc.
+  Pour un PCB réellement épais de 1,60 mm, la fraise Ø2 mm descend
+  à 1,40 mm maximum sous la surface mesurée : peau nominale 0,20 mm.
+  Cinq passes : 0,30 ; 0,60 ; 0,90 ; 1,20 ; 1,40 mm.
+  Quatre attaches de sécurité conservées à 1,20 mm de profondeur
+  (0,40 mm d'épaisseur résiduelle nominale). F80 XY, F15 Z.
+- Le mode 06 traversant à 1,80 mm reste disponible, inchangé.
+  Ne pas le sélectionner pour le détourage avec peau.
+- Reprendre le JSON R07 le plus récent, homing, monter et référencer
+  la fraise Ø2 mm sur le cuivre, contrôler la carte ; compléter le
+  contour si nécessaire (22 points). Retirer LES DEUX clips. Vérifier
+  parcours à vide, épaisseur réelle, support, fixation et brides.
+- La peau n'est pas garantie exactement à 0,20 mm : variation d'épaisseur,
+  erreur de mesure, interpolation et flexion de la plaque influencent le
+  résultat. Un support sacrificiel rigide reste recommandé. Ne pas lancer
+  si l'épaisseur ou la fixation sont incertaines.
+- Détourage en DERNIER : la carte est invalidée après fin de parcours,
+  même avec peau ; aucun second contour ni autre usinage sur cette carte.
+  Séparer hors machine, couper soigneusement les attaches et la peau avec
+  un outil approprié, sans solliciter brutalement la carte ; protection
+  des yeux et aspiration des poussières de stratifié.
+
+FONCTIONS CONSERVÉES DE R07 — IDENTIFICATION DES ENTRÉES ACTIVES
+- Si une entrée X, Y, Z ou P est détectée pendant l'usinage, préciser
+  l'entrée dans la fenêtre et le journal ; sauvegarder le rapport GRBL
+  complet (Pn, état, MPos, FS) et le dernier ordre acquitté. Les protections
+  restent actives hors de l'exception de perçage R09 décrite plus haut.
+- Après inspection et homing, au Z haut, onglet Déplacer :
+  Diagnostic entrées / broche. NON = 5 s broche arrêtée ; OUI = 5 s arrêtée
+  puis 5 s en rotation S1000 sans usinage. Aucun déplacement XYZ.
+  Enlever les DEUX clips (cuivre et foret) et les éloigner des parties
+  mobiles ; vérifier l'espace libre, les protections et l'arrêt matériel.
+  La rotation est refusée tant que Z n'est pas à son niveau haut.
+  Une entrée active déclenche l'arrêt ; noter Pn et le rapport journalisé.
+  Un diagnostic normal ne démontre pas l'absence de parasites en charge.
+- Pour un perçage interrompu en R06, charger la carte R06 la plus récente,
+  puis utiliser Reprendre usinage interrompu après diagnostic et inspection.
+  Conserver l'ancienne carte et le journal. Ne pas répéter les tentatives
+  tant qu'une anomalie persiste.
+- Pas de modification des paramètres GRBL, de l'avance ni des profondeurs.
+
+FONCTIONS CONSERVÉES DE R06 — DIAGNOSTIC ET REPRISE DE PERÇAGE
+- Le journal sessions/journal_grbl.log conserve les commandes, les OK et les
+  erreurs horodatées, la phase exacte (attente d'acquittement ou rapport état)
+  et le dernier état machine reçu. Un OK inattendu lors d'une demande de
+  statut est traité comme une liaison incertaine. Aucune retransmission
+  automatique, aucun changement des paramètres GRBL ou des profondeurs.
+- Reprise pour l'incident R05 connu : error:3 sur le premier trou Ø0,9 à
+  X13,460 / Y14,500. Inspecter le foret (le remplacer si endommagé), le
+  coupleur Z, la fixation et le martyr. Ne pas reprendre si la pièce a bougé,
+  si un contour a commencé, si les trous sont décalés ou si le défaut persiste.
+  Garder la carte R05 intacte, utiliser une copie dans la nouvelle version.
+  1. Ouvrir le NC original et Lire carte : choisir l'ancien
+     sessions/derniere_carte.json du dossier R05.
+  2. Connecter et effectuer le homing, sans modifier G54 XY.
+     Avant homing, broche arrêtée, outil dégagé et trajectoire libre.
+  3. Outils / suite : sélectionner 03_Percage_0p9mm_PCB1p6.nc.
+     Cliquer Reprendre usinage interrompu et confirmer l'incident exact.
+  4. Référencer l'outil monté (test des clips si nouvelle connexion),
+     puis les trois points de contrôle de finition. La carte ne peut
+     servir qu'au perçage choisi jusqu'à sa réussite.
+  5. Retirer les clips ; parcours à vide recommandé avant l'usinage.
+     Le perçage recommence depuis le premier trou, aucun saut automatique.
+     Inspecter les trous amorcés avant de reprendre ; vérifier que le foret
+     et le trajet sont adaptés. Rester devant la machine.
+  6. Si l'erreur se reproduit, arrêter et transmettre journal_grbl.log.
+     Examiner notamment la liaison USB et les parasites éventuels du moteur.
+- Les nouvelles interruptions mémorisent le type d'opération et l'identité
+  du NC. Seul un perçage identifié et confirmé peut être récupéré ; le
+  détourage interrompu (hors reprise R10.4 du premier passage 07/08) et la gravure interrompue restent bloqués.
+  Une ancienne carte sans type d'interruption n'est récupérable que pour
+  l'incident R05 spécifique ci-dessus, explicitement confirmé.
+- Une carte en reprise n'autorise ni gravure, ni export, ni autre diamètre,
+  ni contour avant réussite du perçage. Ne pas utiliser une ancienne version
+  du logiciel pour contourner ce verrou.
+- La cause de l'erreur série réelle n'est pas démontrée ni corrigée par
+  hypothèse : la R06 ajoute les informations nécessaires et la reprise.
+
+FONCTIONS CONSERVÉES DE R05
+- Test des clips mémorisé pendant la connexion : inutile de répéter le test
+  manuel entre les opérations et les changements d'outil. Refaire le test
+  après reconnexion, anomalie du palpeur ou modification du câblage.
+  Raccorder physiquement les clips avant chaque palpage et les retirer
+  complètement avant toute rotation. Le contrôle automatique des contacts
+  réels reste obligatoire. Tester clips reste disponible manuellement.
+- Contrôle court : tolérance 0,010 mm pour la gravure et 0,050 mm seulement
+  pour les programmes de perçage/détourage Carrefour reconnus. La répétabilité
+  des deux contacts reste limitée à 0,010 mm ; les variations entre les
+  écarts des points de finition restent limitées à 0,050 mm.
+  La tolérance de finition ne permet pas de lancer une gravure.
+- Un refus de précision après retour confirmé à Z haut ne provoque plus
+  de reset ni de nouveau homing obligatoire. La carte reste invalide et
+  l'usinage bloqué. Une vraie alarme, perte de position ou erreur de palpage
+  conserve la procédure d'arrêt de sécurité.
+- Recontrôler carte dans Outils/Suite : pour un outil déjà référencé et
+  inchangé, refaire le contrôle court sans refaire toute sa référence.
+- Cartes JSON R02/R03/R04 compatibles. Ne jamais réutiliser une carte si
+  la plaque ou la fixation a bougé ; les profondeurs de coupe ne changent pas.
+
+FONCTIONS CONSERVÉES DE R04
+- Onglets indépendants, non numérotés : Déplacer, Carte, Gravure, Outils/Suite.
+- Sélection directe de la fraise V, des trois perçages ou du détourage.
+- Les actions de référence et de lancement expliquent les prérequis manquants
+  et proposent la procédure, au lieu de griser un bouton sans explication.
+- Aucun historique de gravure préalable obligatoire pour percer. Les 3 diamètres
+  sont indépendants. Détourage sans historique complet possible après confirmation.
+- Retour à la gravure après perçage possible avec fraise V re-référencée et
+  confirmation. Rejouer une profondeur déjà gravée ou un perçage avec confirmation.
+- Pas de réutilisation après détourage / arrêt en cours d'usinage : la fixation
+  et la géométrie peuvent avoir changé.
+- Mouvement en maintien : appuyer et garder enfoncé, relâcher pour arrêter.
+  Un seul petit mouvement en vol à la fois, XY 0,50 mm à F300 ; Z 0,10 mm à F60.
+  Au relâchement, le petit déplacement déjà parti peut se terminer ; rien
+  d'autre n'est envoyé. Perte de focus, sortie du bouton, relâchement souris,
+  perte de signal de l'interface : fin des déplacements successifs.
+  Le mode "Pas à pas" conserve les pas sélectionnables, dont Z 0,01 mm.
+  Les déplacements XY se font Z haut, avec limites de course vérifiées.
+  Pour approcher le cuivre, réduire le pas ; ne pas se fier à un ancien zéro Z
+  après un changement de longueur d'outil. Un arrêt matériel reste indispensable.
+
+IMPORTANT : la CNC doit être surveillée. Arrêt matériel accessible, broche
+arrêtée et sécurisée au changement d'outil, protection des yeux, captation
+des poussières du stratifié. Retirer les clips avant toute rotation.
+Ne pas laisser la machine aux stagiaires sans encadrement.
+Aucune modification de paramètres GRBL n'est faite par R06.
+La carte de surface n'est valable que pour la plaque, la fixation, le repère
+XY et l'état mécanique qui ont servi aux mesures.
+
+1. REPRENDRE LA CARTE R02 / R03 / R04 / R05
+- Sauver carte dans l'ancienne version, ou récupérer le fichier
+  sessions/derniere_carte.json du dossier de l'ancienne version.
+- Dans R06, ouvrir le NC ORIGINAL 01_Isolation_Z30um.nc (pas l'AUTOLEVEL).
+  Si absent, le bouton de référence d'un perçage propose d'ouvrir l'original fourni.
+- Lire carte : choisir le JSON. Pour un ancien JSON R02 sans historique,
+  indiquer la profondeur réelle déjà réalisée. Ne pas inventer un historique.
+- Connecter, homing, sans refaire les zéros XY. Une coupure conserve normalement
+  G54 dans GRBL ; la position machine doit être retrouvée par homing.
+- Si l'outil n'a pas changé : onglet Gravure, tester les clips, contrôler /
+  réactiver carte. Vérifier les points orange sur cuivre nu conducteur.
+  Deux contacts par point (jusqu'à 3 points). Tolérance 0,010 mm.
+- Sinon, suivre la procédure de nouvel outil ci-dessous.
+- Si le contrôle échoue, ne pas forcer une réutilisation. Inspecter
+  la mécanique et le cuivre de contrôle. Une carte ne peut pas être déduite
+  du seul NC compensé. Ne jamais repalper sur des sillons ou des trous.
+
+2. OUTIL DÉJÀ MONTÉ OU À CHANGER
+Choisir l'opération voulue dans Outils/Suite, ou Référencer fraise V
+depuis Gravure. Cliquer Palper outil depuis Z haut.
+- Si XY n'est pas déjà à un point de référence mesuré, NicoPCB propose
+  de rejoindre un point de cuivre intact à Z haut. Retirer les clips
+  et vérifier le trajet avant confirmation. Position référence permet
+  aussi de demander ce déplacement séparément.
+- Monter le bon outil, broche sécurisée, garder Z haut. Raccorder les
+  clips et les tester seulement si le test n'est pas déjà validé.
+  Cliquer Palper outil depuis Z haut : aucune approche manuelle.
+- Recherche longue bornée à l'ancien contact moins la marge choisie
+  (3 mm par défaut), trois contacts courts puis contrôle de la carte.
+  Seul G54 Z est recalé ; géométrie de la carte et G54 XY conservés.
+- Si la procédure est interrompue, "Annuler réf." libère le choix de référence
+  sans déplacement ; la carte doit être revalidée avant usinage.
+- Le bouton de référence accepte un ancien G54 Z différent en cas de zéro Z
+  manuel après changement d'outil ; les XY, courses et réglages doivent rester
+  strictement identiques. Les sites des 66 trous possibles sont évités pour
+  la sélection des références, même si les perçages étaient faits hors NicoPCB.
+- Quand la référence est validée, retirer complètement les clips.
+
+3. GRAVURE / REPASSE
+Dans Gravure, choisir profondeur finale totale et incrément par passe.
+Exemple : dernière 0,030 mm ; finale 0,040 mm ; pas 0,010 mm.
+Utiliser Repasse +0,010 mm pour cela. Une passe à la fois, S1000.
+Après chaque passe, remettre les clips (test si non validé) et contrôler
+la carte avant la suivante.
+Profondeurs maximales autorisées : 0,100 mm total, 0,030 mm par incrément.
+Pour rejouer la dernière profondeur, saisir la même valeur et confirmer.
+Après perçage, re-référencer la fraise V avant une autre gravure et vérifier
+que tous les trajets sont encore compatibles avec la pièce.
+
+4. PERÇAGE ET DÉTOURAGE - CARREFOUR UNIQUEMENT
+Le NC ORIGINAL reste ouvert. Onglet Outils/Suite.
+Les cinq programmes fournis dans exemples : 32 trous Ø0,9 ; 30 trous Ø1 ;
+4 trous Ø1,1 ; contour Ø2 mm traversant avec quatre attaches ou mode peau.
+Les autres NC de finition (fichiers personnalisés, arcs, etc.) ne sont pas
+pris en charge par R08. Les 66 trous sont dans la carte R02.
+Ces programmes supposent un PCB de 1,6 mm d'épaisseur réelle et un support
+approprié. Profondeur finale 1,8 mm pour les perçages / contour traversant
+(martyr obligatoire), 1,4 mm pour le contour avec peau.
+Ne pas les lancer pour une autre épaisseur. Vérifier la longueur utile de
+l'outil, le diamètre, la fixation et la liberté des trajets.
+Choisir le diamètre, référencer l'outil, retirer les clips, parcours à vide
+si nécessaire, Lancer l'opération. Si des opérations précédentes ne sont pas
+enregistrées, une confirmation explicite permet de les sauter (ou de
+rejouer une opération déjà terminée). Ne pas refaire un trou sans nécessité.
+Le perçage conserve les 3 pecks de 0,6 mm et limite F à 25 mm/min.
+Le contour conserve les passes de 0,3 mm maximum, F80 XY, F15 Z et 4 attaches.
+Le contour doit physiquement être réalisé en dernier pour conserver la fixation :
+après le contour, le logiciel interdit la réutilisation de la carte.
+
+Contour : l'ancienne grille d'isolation va de X7,05 à 66,715 / Y3,05 à 63,025.
+Le trajet du centre de la fraise est X1 à 79 / Y1 à 69. Il est donc hors
+de la carte. Avant le contour, cliquer Compléter le contour (22 points).
+Le cuivre NU doit couvrir tous ces points, être intact et électriquement
+relié au clip PCB. La fixation et les brides doivent laisser passer la fraise.
+Le contrôle final répète le premier point (23 contacts). Pas d'extrapolation.
+Les valeurs sont interpolées linéairement entre points de chaque côté.
+Vérifier que l'épaisseur est uniforme et le martyr protège le plateau.
+Pour les prochains PCB : cocher Inclure le contour du carrefour avant
+le premier maillage. Une grille couvrant la zone complète dispense du
+complément. La case est présélectionnée pour le NC du carrefour.
+
+5. SAUVEGARDE
+Les scans réels, la revalidation et les opérations terminées écrivent
+sessions/derniere_carte.json automatiquement. Utiliser Dernière carte
+pour la rouvrir ; conserver le même NC original et l'origine XY.
+Une opération en cours est marquée sur disque avant de lancer les moteurs.
+Après une annulation, un crash ou une interruption de coupe, la carte
+automatique est bloquée : pas de reprise automatique, inspecter la pièce
+et la machine. Exception introduite en R06 : reprise de perçage explicite selon la procédure
+ci-dessus, avec re-référencement et restriction au même perçage.
+Ne pas charger une version antérieure pour contourner ce blocage.
+La carte est également inutilisable après le détourage.
+Ne pas utiliser les fichiers de simulation sur la machine.
+
+6. TESTS ET LIMITES
+Tests automatiques du parseur, des chemins, du simulateur GRBL et de
+l'enchaînement complet. Pas d'essai physique R10.4 sur la 3018 ni de test
+effectif de la fenêtre sous Windows 7. Le logiciel est écrit en Python 3.7.
+Le contrôle court ne détecte pas toute déformation locale nouvelle.
+Si PCB, double-face, fixation, porte-outil ou mécanique bougent, la carte
+n'est plus fiable. Vérifier l'isolation électrique au multimètre après coupe.
