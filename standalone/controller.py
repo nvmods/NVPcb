@@ -6,12 +6,13 @@ import math
 import copy
 import re
 import time
-from multipass import (TOL, MAX_INCREMENT, at_depth, last_depth, validate_reuse, reference_points)
+from multipass import (TOL, MAX_INCREMENT, at_depth, last_depth, validate_reuse, reference_points, scan_recheck_points)
 from finishing import (covers, edge_nodes, edge_values, compile_finish, validate_member,
                        project_key, finish_by_digest, recovery_outline)
 from grbl import GRBL, FakeTransport, triplet
 from autolevel_core import (SafetyError, need, fmt, check_machine,
-                            work_to_machine, compile_program, validate_grid, MARGIN)
+                            work_to_machine, compile_program, validate_grid, MARGIN,
+                            SCAN_TOL_DEFAULT, scan_tolerance, scan_check)
 
 
 # Z drift allowed relative to the old map; repeatability stays strict.
@@ -150,8 +151,8 @@ class Controller(GRBL):
         finally:self.moving=False
 
     def jog(self,axis,delta):
-        need(axis in ('X','Y','Z') and math.isfinite(delta) and 0<abs(delta)<= (5 if axis=='Z' else 50),
-             'Pas hors limite : XY max 50 mm, Z max 5 mm.')
+        need(axis in ('X','Y','Z') and math.isfinite(delta) and .001<=abs(delta)<= (5 if axis=='Z' else 50),
+             'Pas hors limite : minimum 0,001 mm, XY max 50 mm, Z max 5 mm.')
         p=self.ready_position()
         need(not self.tool_pending or axis=='Z','Changement outil : garder le point XY de référence.')
         if axis=='Z' and delta<0 and self.z_ready:
@@ -202,17 +203,26 @@ class Controller(GRBL):
         self.invalidate_map()
         return self._jog('Z',target-p[2],p,120)
 
-    def zero_xy(self):
+    def use_saved_xy(self):
+        """Explicit operator confirmation of the persistent G54 XY; no writes."""
+        need(not self.tool_pending,"Changement outil en attente.")
+        self.ready_position(); self.invalidate_map(); self.xy_ready=True
+        self.log("G54 XY mémorisé confirmé : {}".format(self.offset[:2]))
+        return self.snapshot()
+
+    def zero_xy(self,preserve_z=False):
         need(not self.tool_pending,'Changement outil : ne pas modifier XY.')
-        p=self.ready_position(); self.invalidate_map(); self.xy_ready=False;self.tool_digest=None
+        p=self.ready_position(); keep_z=bool(preserve_z and self.z_ready and self.tool_digest in (None,'isolation'))
+        self.invalidate_map(); self.xy_ready=False
+        if not keep_z:self.tool_digest=None
         try:
             self.cmd('G21 G90 G17 G94 G54')
             self.cmd('G10 L20 P1 X0 Y0')
             off=self.read_offsets()
             need(same(off,(p[0],p[1],self.offset[2]),.003),'Le zéro XY n’a pas été confirmé.')
             self.offset=off; self.xy_ready=True
-            # A different XY origin needs a fresh surface reference.
-            self.z_ready=False
+            # Explicit confirmation: same PCB + tool, machine-frame Z unchanged.
+            self.z_ready=keep_z
             self.log('Origine XY enregistrée dans G54 : {}'.format(off))
             return self.snapshot()
         except Exception:
@@ -283,7 +293,7 @@ class Controller(GRBL):
     def zero_z_from_top(self,distance=30.,feed=10.,search_feed=TOOL_SEARCH_FEED):
         """Initial direct copper zero, at current XY, no saved map or previous Z needed."""
         need(not self.tool_pending,'Annuler la référence outil en attente avant un nouveau zéro.')
-        need(self.xy_ready and self.probe_verified,'Définir XY et tester la continuité d’abord.')
+        need(self.probe_verified,'Tester la continuité d’abord.')
         need(math.isfinite(distance) and distance>=.5,'Course de recherche minimum 0,5 mm.')
         need(math.isfinite(search_feed) and TOOL_SEARCH_MIN<=search_feed<=TOOL_SEARCH_MAX
              and search_feed<=self.settings[112] and math.isfinite(feed) and 5<=feed<=15,
@@ -342,15 +352,77 @@ class Controller(GRBL):
             self.emergency(); raise
         finally:self.moving=False
 
-    def scan_program(self,program,cfg,on_point=lambda *a:None):
+    def scan_program(self,program,cfg,on_point=lambda *a:None,tolerance=SCAN_TOL_DEFAULT):
         need(self.xy_ready and self.z_ready,'Définir XY et palper Z dans cette session.')
         b=cfg[0];p=program.bounds
         need(b[0]<=p[0] and b[1]>=p[1] and b[2]<=p[2] and b[3]>=p[3],'Zone de scan insuffisante.')
         self.invalidate_map();self.tool_digest=None
-        m=super().scan(*cfg,on_point=on_point)
+        m=super().scan(*cfg,on_point=on_point,tolerance=tolerance)
         m['program_digest']=program.digest; m['project_digest']=project_key(program); m['settings']={str(k):v for k,v in self.settings.items()};m['last_depth']=0.0
-        self.live_map=m; self.map_digest=program.digest; self.map_settings=dict(self.settings);self.reference_ok=True;self.reference_profile='isolation'
+        if not m['scan_pending']:
+            self.live_map=m; self.map_digest=program.digest; self.map_settings=dict(self.settings);self.reference_ok=True;self.reference_profile='isolation'
+        else:self.log('Mesures complètes sauvegardables ; aucune référence usinage active.')
         return m
+
+    def revalidate_scan(self,program,m,tolerance=SCAN_TOL_DEFAULT):
+        """Four measured nodes, three contacts each, same original feed and G54.
+        Never modify a grid or a zero; an inaccurate result leaves it pending.
+        """
+        tolerance=scan_tolerance(tolerance)
+        need(m.get('scan_pending') is True,'Aucune carte en attente de validation.')
+        validate_reuse(program,m,allow_pending=True)
+        need(self.homed and self.probe_verified and not self.tool_pending,
+             'Homing et test de continuité requis.')
+        need(m['simulated']==self.t.simulated and m.get('version')==self.version,'Carte / machine incompatibles.')
+        p=self.ready_position();settings=self.read_settings();off=self.offset
+        need(same(m['travel'],self.travel) and same(m['offset'],off,.0001),'Courses ou G54 différents : ne pas réutiliser cette carte.')
+        need(m.get('settings')=={str(k):v for k,v in settings.items()},'Réglages GRBL différents.')
+        feed=m['feed'];safe=m['top'];bottom=m['bottom']
+        need(5<=feed<=20 and 1<=safe<=5 and -2<=bottom<=-.1,'Paramètres historiques de palpage invalides.')
+        points=scan_recheck_points(m)
+        current=tuple(a-b for a,b in zip(p,off));transit=max(current[2],safe)
+        check_machine(work_to_machine((current[0],current[1],transit),off),self.travel,'Transit contrôle carte')
+        for x,y,z in points:
+            for level in (transit,safe,z+.5,max(bottom,z-.15)):
+                check_machine(work_to_machine((x,y,level),off),self.travel,'Contrôle carte')
+        self.invalidate_map();self.moving=True
+        try:
+            self.cmd('G21 G90 G17 G94 G54');self.cmd('M5')
+            self.move('G0 Z'+fmt(transit),work_to_machine((current[0],current[1],transit),off))
+            results=[];plane=transit;accepted=True
+            for x,y,z in points:
+                r=self.move('G0 X{} Y{}'.format(fmt(x),fmt(y)),work_to_machine((x,y,plane),off))
+                need('P' not in r['pins'],'Palpeur actif pendant transit.')
+                start=work_to_machine((x,y,z+.5),off)
+                r=self.move('G0 Z'+fmt(z+.5),start);need('P' not in r['pins'],'Contact avant palpage court.')
+                samples=[self._probe_at(start,z+.5-max(bottom,z-.15),feed)-off[2] for _ in range(3)]
+                drift,repeat,ok=scan_check(samples,z,tolerance)
+                results.append(dict(x=x,y=y,expected=z,samples=samples,drift=drift,repeat=repeat))
+                self.log('Recontrôle X{:.3f} Y{:.3f} : dérive {:+.4f}, répétabilité {:.4f} mm (limite {:.3f})'.format(x,y,drift,repeat,tolerance))
+                r=self.move('G0 Z'+fmt(safe),work_to_machine((x,y,safe),off));plane=safe
+                need('P' not in r['pins'],'Palpeur encore actif après dégagement.')
+                accepted=accepted and ok
+            need(same(self.read_offsets(),off,.0001),'G54 modifié pendant le contrôle.')
+            spread=max(v['drift'] for v in results)-min(v['drift'] for v in results)
+            accepted=accepted and spread<=tolerance+1e-8
+            m['scan_last_recheck']={'points':results,'spread':spread,'tolerance':tolerance,'accepted':accepted}
+            if not accepted:
+                self.log('Carte conservée en attente : aucune modification des mesures, aucun reset.')
+                raise MapCheckError('Recontrôle refusé : écart maximal {:.3f} mm, dispersion {:.3f}, répétabilité maximale {:.3f}. Carte conservée ; vérifier fixation et mécanique.'.format(max(abs(v['drift']) for v in results),spread,max(v['repeat'] for v in results)))
+            first=results[0]['samples']
+            candidate=dict(m,scan_pending=False,scan_tolerance=tolerance,reference_final_samples=first,reference_final=sorted(first)[1])
+            validate_reuse(program,candidate)
+            compile_program(at_depth(program,abs(program.depth)),candidate)
+            m.update(candidate)
+            self.xy_ready=True;self.z_ready=True;self.tool_digest='isolation'
+            self.live_map=m;self.map_digest=program.digest;self.map_settings=dict(settings);self.reference_ok=True;self.reference_profile='isolation'
+            self.log('Carte revalidée : {} points / {} contacts ; aucun zéro modifié et toutes les mesures conservées.'.format(len(points),3*len(points)))
+            return m
+        except MapCheckError:
+            self.invalidate_map();raise
+        except Exception:
+            self.emergency();raise
+        finally:self.moving=False
 
     def recheck_map(self,program,m,profile=None):
         """Check saved geometry without changing offsets.

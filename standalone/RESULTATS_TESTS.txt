@@ -78,6 +78,14 @@ test_nonrectangular_full_grid_only (test_r12_projects.R12Projects.test_nonrectan
 test_rebind_covered_operations_without_new_scan (test_r12_projects.R12Projects.test_rebind_covered_operations_without_new_scan) ... ok
 test_v1_v2_r03_profiles_detected (test_r12_projects.R12Projects.test_v1_v2_r03_profiles_detected) ... ok
 test_v2_r03_complete_surface_and_each_finishing_profile (test_r12_projects.R12Projects.test_v2_r03_complete_surface_and_each_finishing_profile) ... ok
+test_alarm_in_final_contacts_remains_fatal (test_r13_scan.R13.test_alarm_in_final_contacts_remains_fatal) ... ok
+test_custom_jog_bounds (test_r13_scan.R13.test_custom_jog_bounds) ... ok
+test_pending_offset_mismatch_no_motion (test_r13_scan.R13.test_pending_offset_mismatch_no_motion) ... ok
+test_recheck_failure_preserves_map_homing_and_blocks_cut (test_r13_scan.R13.test_recheck_failure_preserves_map_homing_and_blocks_cut) ... ok
+test_refused_complete_grid_saved_and_revalidated_without_new_scan (test_r13_scan.R13.test_refused_complete_grid_saved_and_revalidated_without_new_scan) ... ok
+test_small_final_shift_and_bounded_tolerance (test_r13_scan.R13.test_small_final_shift_and_bounded_tolerance) ... ok
+test_unstable_final_even_if_median_ok (test_r13_scan.R13.test_unstable_final_even_if_median_ok) ... ok
+test_z_before_xy_and_explicit_g54_reuse (test_r13_scan.R13.test_z_before_xy_and_explicit_g54_reuse) ... ok
 test_changed_origin_recovery_refused (test_recovery.RecoveryTests.test_changed_origin_recovery_refused) ... ok
 test_error3_on_third_descent_and_recovery (test_recovery.RecoveryTests.test_error3_on_third_descent_and_recovery) ... ok
 test_legacy_requires_confirmation_and_known_first_operation (test_recovery.RecoveryTests.test_legacy_requires_confirmation_and_known_first_operation) ... ok
@@ -107,9 +115,9 @@ test_short_repeat_failure_does_not_set_g54 (test_tool_from_top.TopReferenceTests
 test_stop_after_coarse_contact_uses_stop_not_precision_tolerance (test_tool_from_top.TopReferenceTests.test_stop_after_coarse_contact_uses_stop_not_precision_tolerance) ... ok
 
 ----------------------------------------------------------------------
-Ran 107 tests in 63.725s
+Ran 115 tests in 67.067s
 
 OK
 
-107 tests sur simulateur / faux GRBL et calculs hors machine.
-Aucun essai sur CNC physique. Interface GUI Windows a valider par le smoke test CI.
+115 tests OK. Simulateur et tests hors machine uniquement.
+GUI Windows : smoke test via GitHub Actions ; aucun test sur CNC physique.

@@ -48,7 +48,33 @@ def smoke():
         assert str(app.export_btn.cget('state'))=='disabled'
         assert app.progress['value']==100
         assert app.tabs.current==1
-        print("GUI smoke: 1280x780 / 1024x720, 3 sections, NC and simulated map OK")
+        # No serial: verify new preparation controls and arbitrary comma step using fake GRBL.
+        from controller import Controller, WorkshopFake
+        g=Controller(WorkshopFake());g.connect();g.home();g.probe_verified=True
+        app.g=g;app.homed=True;app.probe_ok=True;app.update_buttons()
+        assert str(app.z_btn.cget('state'))=='normal'
+        assert str(app.scan_btn.cget('state'))=='disabled'
+        assert str(app.saved_xy_btn.cget('state'))=='normal'
+        assert str(app.xy_step.cget('state'))=='normal'
+        assert str(app.z_step.cget('state'))=='normal'
+        app.jog_mode.set('pas');app.jog_xy.set('1,375')
+        start=g.snapshot()['MPos'][0]
+        app.jog('X',1)
+        deadline=time.monotonic()+10
+        while app.busy and time.monotonic()<deadline:
+            root.update();time.sleep(.02)
+        assert not app.busy and abs(g.snapshot()['MPos'][0]-start-1.375)<.001
+        # A pending complete real-shaped map must expose the recheck but block export.
+        from copy import deepcopy
+        pending=deepcopy(app.measure)
+        pending.update(simulated=False,scan_pending=True)
+        app.complete_map(pending,False);app.update_buttons()
+        assert app.tabs.current==1
+        assert str(app.scan_recheck_btn.cget('state'))=='normal'
+        assert str(app.export_btn.cget('state'))=='disabled'
+        assert not app.live_map and app.stats is None
+        g.close();app.g=None
+        print("GUI smoke: source, 3 sections, scan, custom jog and pending map OK")
     finally:
         root.destroy()
 

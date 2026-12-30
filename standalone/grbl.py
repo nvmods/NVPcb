@@ -9,7 +9,7 @@ from datetime import datetime
 from collections import deque
 from autolevel_core import (SafetyError, need, axis, fmt, check_machine,
                             work_to_machine, validate_grid, MAX_Z_VARIATION,
-                            MAX_POINT_NEIGHBOR)
+                            MAX_POINT_NEIGHBOR, scan_tolerance, scan_check, SCAN_TOL_DEFAULT)
 
 def triplet(s):
     v=tuple(float(x) for x in s.split(","))
@@ -241,7 +241,8 @@ class GRBL:
              "Position finale inattendue. Arrêt.")
         need(not any(p in s["pins"] for p in "XYZ"),"Fin de course actif.")
         return s
-    def scan(self, bounds, nx,ny,top,bottom,feed,on_point=lambda *a:None):
+    def scan(self, bounds, nx,ny,top,bottom,feed,on_point=lambda *a:None,tolerance=SCAN_TOL_DEFAULT):
+        tolerance=scan_tolerance(tolerance)
         need(self.homed and self.probe_verified,"Homing et test de continuité requis.")
         need(1<=top<=5 and -2<=bottom<=-.1 and 5<=feed<=20,"Limites de palpage hors profil.")
         xs=axis(bounds[0],bounds[1],nx);ys=axis(bounds[2],bounds[3],ny)
@@ -313,17 +314,22 @@ class GRBL:
                     self.log("Point {}/{} : X{:.3f} Y{:.3f} Z{:+.4f}".format(done,nx*ny,x,y,z))
                     on_point(i,j,z,done,nx*ny)
             # Return to known point at high Z and check for slipped coupling / drift.
-            last_ref=measure_point(xs[0],ys[0],top)
-            need(abs(last_ref-rows[0][0])<=.010+1e-8,"Contrôle final du premier point : dérive > 0,010 mm.")
-            self.log("Référence finale : dérive {:+.4f} mm".format(last_ref-rows[0][0]))
+            last_samples=[measure_point(xs[0],ys[0],top) for _ in range(3)]
+            last_ref=sorted(last_samples)[1]
+            drift,repeat,accepted=scan_check(last_samples,rows[0][0],tolerance)
+            self.log("Référence finale : 3 contacts {}, dérive {:+.4f} mm / limite {:.3f}, répétabilité {:.4f} mm.".format(
+                ", ".join(fmt(v) for v in last_samples),drift,tolerance,repeat))
             final_off=self.read_offsets()
             need(all(abs(a-b)<.001 for a,b in zip(off,final_off)),"G54 a changé au cours du balayage.")
             m={"schema":1,"x":xs,"y":ys,"z":rows,"offset":list(off),"travel":list(self.travel),
                "top":top,"bottom":bottom,"feed":feed,"simulated":self.t.simulated,
                "version":self.version,"date":datetime.now().isoformat(timespec="seconds"),
-               "reference_samples":first,"reference_final":last_ref}
+               "reference_samples":first,"reference_final":last_ref,"reference_final_samples":last_samples,
+               "scan_tolerance":tolerance,"scan_pending":not accepted,
+               "scan_initial_closure":{"samples":last_samples[:],"drift":drift,"repeat":repeat,"tolerance":tolerance}}
             validate_grid(m)
             self.log("Carte complète. Broche arrêtée ; retour au point de référence à Z haut.")
+            if not accepted:self.log("CARTE CONSERVÉE NON VALIDÉE : contrôle court requis ; pas de reset ni de nouveau zéro.")
             return m
         except Exception:
             self.emergency()

@@ -11,13 +11,14 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from autolevel_core import (SafetyError,parse_program,validate_grid,load_map,
-                            compile_program,save_compensated,axis,need,MARGIN)
+                            compile_program,save_compensated,axis,need,MARGIN,
+                            SCAN_TOL_DEFAULT,scan_tolerance)
 from grbl import GRBL, SerialTransport, FakeTransport
 from controller import (Controller, MapCheckError, FINISH_TOL, TOL,
                         TOOL_SEARCH_FEED, TOOL_SEARCH_MIN, TOOL_SEARCH_MAX, TOOL_MARGIN_DEFAULT, tool_search_window)
 from finishing import (load_finish, inferred_diameter, board_bounds, project_key, covers,
                        compile_finish, edge_nodes, recovery_outline, finish_by_digest)
-from multipass import at_depth, depth_plan, last_depth, validate_reuse, reference_points, rebind_project
+from multipass import at_depth, depth_plan, last_depth, validate_reuse, reference_points, rebind_project, scan_recheck_points
 
 BASE=Path(__file__).resolve().parent
 DATA_ROOT=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else BASE
@@ -62,7 +63,7 @@ class OperationTabs(tk.Frame):
 
 class App:
     def __init__(self,root):
-        self.root=root;self.root.title("NVPcb R12 — Atelier PCB autonome")
+        self.root=root;self.root.title("NVPcb R13 — Atelier PCB autonome")
         self.root.geometry("1280x780");self.root.minsize(1000,640)
         if sys.platform=="win32":
             try:self.root.state("zoomed")
@@ -86,6 +87,7 @@ class App:
         self.tool_margin=tk.StringVar(value=str(TOOL_MARGIN_DEFAULT));self.tool_search_feed=tk.StringVar(value=str(int(TOOL_SEARCH_FEED)))
         self.port=tk.StringVar(value="COM36")
         self.nx=tk.StringVar(value="9");self.ny=tk.StringVar(value="8")
+        self.scan_tol=tk.StringVar(value="{:.3f}".format(SCAN_TOL_DEFAULT))
         self.top=tk.StringVar(value="2.0");self.bottom=tk.StringVar(value="-1.0");self.feed=tk.StringVar(value="15")
         self.status=tk.StringVar(value="Hors ligne — aucun mouvement")
         self.src=tk.StringVar(value="Choisir un fichier de gravure NC")
@@ -141,7 +143,7 @@ class App:
 
         header=tk.Frame(self.root,bg="#111e2c",padx=14,pady=10);header.pack(fill="x")
         tk.Label(header,text="NV",bg="#226ba5",fg="white",font=("Segoe UI",14,"bold"),padx=9,pady=5).pack(side="left")
-        tk.Label(header,text="NVPcb R12",bg="#111e2c",fg=INK,font=("Segoe UI",19,"bold")).pack(side="left",padx=(9,14))
+        tk.Label(header,text="NVPcb R13",bg="#111e2c",fg=INK,font=("Segoe UI",19,"bold")).pack(side="left",padx=(9,14))
         tk.Label(header,text="CNC 3018  ·  GRBL 1.1",bg="#23435e",fg="#c7e6fb",font=("Segoe UI",10,"bold"),padx=10,pady=6).pack(side="left")
         self.connect_btn=ttk.Button(header,text="Connecter",style="Primary.TButton",command=self.connect);self.connect_btn.pack(side="right",padx=(4,0))
         self.disconnect_btn=ttk.Button(header,text="Déconnecter",command=self.disconnect);self.disconnect_btn.pack(side="right",padx=(4,0))
@@ -183,9 +185,9 @@ class App:
         ttk.Radiobutton(mode,text="Pas à pas",variable=self.jog_mode,value="pas").pack(side="left",padx=8)
         opts=ttk.Frame(prep);opts.pack(fill="x")
         ttk.Label(opts,text="Pas XY").pack(side="left")
-        self.xy_step=ttk.Combobox(opts,textvariable=self.jog_xy,values=("0.1","0.5","1","5","10","25","50"),width=5,state="readonly");self.xy_step.pack(side="left",padx=4)
+        self.xy_step=ttk.Combobox(opts,textvariable=self.jog_xy,values=("0.1","0.5","1","5","10","25","50"),width=5,state="normal");self.xy_step.pack(side="left",padx=4)
         ttk.Label(opts,text="Pas Z").pack(side="left",padx=(3,0))
-        self.z_step=ttk.Combobox(opts,textvariable=self.jog_z,values=("0.01","0.05","0.1","0.5","1","5"),width=5,state="readonly");self.z_step.pack(side="left",padx=4)
+        self.z_step=ttk.Combobox(opts,textvariable=self.jog_z,values=("0.01","0.05","0.1","0.5","1","5"),width=5,state="normal");self.z_step.pack(side="left",padx=4)
         keys=ttk.Frame(prep);keys.pack(pady=5,fill="x")
         self.jog_buttons=[]
         for a,sign,r,c,t in [('Y',1,0,1,'Y +'),('X',-1,1,0,'X −'),('X',1,1,2,'X +'),('Y',-1,2,1,'Y −'),('Z',1,0,3,'Z +'),('Z',-1,2,3,'Z −')]:
@@ -193,6 +195,7 @@ class App:
         self.raise_btn=ttk.Button(keys,text="Z haut",command=self.raise_z,width=5);self.raise_btn.grid(row=1,column=3,padx=2,pady=2)
         self.refresh_btn=ttk.Button(keys,text="Lire",command=self.refresh,width=5);self.refresh_btn.grid(row=1,column=1,padx=2,pady=2)
         self.zero_btn=ttk.Button(prep,text="Zéro XY ici (G54)",command=self.zero_xy);self.zero_btn.pack(fill="x",pady=2)
+        self.saved_xy_btn=ttk.Button(prep,text="Conserver XY mémorisé (G54)",command=self.use_saved_xy);self.saved_xy_btn.pack(fill="x",pady=2)
         title(prep,"Zéro Z depuis Z haut")
         self.probe_btn=ttk.Button(prep,text="Tester la continuité",command=self.verify_probe);self.probe_btn.pack(fill="x",pady=2)
         row=ttk.Frame(prep);row.pack(fill="x",pady=2)
@@ -206,7 +209,7 @@ class App:
         self.z_btn=ttk.Button(prep,text="Palper Z depuis le haut",style="Primary.TButton",command=self.zero_z);self.z_btn.pack(fill="x",pady=2)
         self.diag_btn=ttk.Button(prep,text="Diagnostic entrées / broche",command=self.diagnostic_inputs)
         self.diag_btn.pack(fill="x",pady=2)
-        ttk.Label(prep,text="Maintien : relâcher pour arrêter. XY en position haute.",wraplength=236).pack(anchor="w",pady=2)
+        ttk.Label(prep,text="Mode Pas : valeurs libres (point ou virgule). Maintien : relâcher pour arrêter. XY en position haute.",wraplength=236).pack(anchor="w",pady=2)
 
         center=panel(body);center.grid(row=0,column=1,sticky="nsew",padx=(0,8))
         center.rowconfigure(1,weight=1);center.columnconfigure(0,weight=1)
@@ -250,7 +253,7 @@ class App:
         self.full_check=ttk.Checkbutton(work,text="Inclure perçages et contours du projet",variable=self.full_board);self.full_check.pack(anchor="w")
         form=ttk.Frame(work);form.pack(fill="x")
         self.entries=[]
-        specs=[("Points X",self.nx,"Points Y",self.ny),("Z haut",self.top,"Z bas",self.bottom),("F mm/min",self.feed,None,None)]
+        specs=[("Points X",self.nx,"Points Y",self.ny),("Z haut",self.top,"Z bas",self.bottom),("F mm/min",self.feed,"Dérive mm",self.scan_tol)]
         for r,(a,v,b,w) in enumerate(specs):
             ttk.Label(form,text=a).grid(row=r,column=0,sticky="w",pady=2)
             e=ttk.Entry(form,textvariable=v,width=5);e.grid(row=r,column=1,padx=4);self.entries.append(e)
@@ -258,6 +261,7 @@ class App:
                 ttk.Label(form,text=b).grid(row=r,column=2,sticky="w",pady=2)
                 e=ttk.Entry(form,textvariable=w,width=5);e.grid(row=r,column=3,padx=4);self.entries.append(e)
         self.scan_btn=ttk.Button(work,text="Cartographier le PCB",style="Primary.TButton",command=self.scan);self.scan_btn.pack(fill="x",pady=(5,2))
+        self.scan_recheck_btn=ttk.Button(work,text="Recontrôler carte conservée",command=self.revalidate_scan);self.scan_recheck_btn.pack(fill="x",pady=2)
         self.demo_btn=ttk.Button(work,text="Simulation sans machine",command=self.run_demo);self.demo_btn.pack(fill="x",pady=2)
         title(passes,"Profondeurs totales sous cuivre (mm)")
         self.pass_entries=[]
@@ -349,7 +353,10 @@ class App:
     def run_selected(self):
         if self.busy:return
         # The existing buttons define allowed operations; do not bypass their states.
-        b={1:self.scan_btn,2:self.job_btn,3:self.finish_job_btn}[self.tabs.current]
+        if self.measure and self.measure.get("scan_pending"):
+            self.tabs.select(1)
+            b=self.scan_recheck_btn
+        else:b={1:self.scan_btn,2:self.job_btn,3:self.finish_job_btn}[self.tabs.current]
         if str(b.cget("state"))!="disabled":b.invoke()
         else:messagebox.showinfo("Préparation requise","Voir les contrôles de la section active.")
     def tick_elapsed(self):
@@ -383,7 +390,7 @@ class App:
     def update_buttons(self):
         def enable(w,v): w.configure(state="normal" if v else "disabled")
         ready=not self.busy; g=self.g
-        home=bool(g and self.homed); xy=bool(home and g.xy_ready); z=bool(xy and g.z_ready)
+        home=bool(g and self.homed); xy=bool(home and g.xy_ready); z=bool(home and g.z_ready)
         matching=bool(self.measure is not None and self.program is not None and not self.measure.get("simulated",True) and self.map_matches)
         bound=bool(home and z and self.live_map and matching and g.live_map is self.measure and g.map_digest==self.program.digest)
         live=bool(ready and bound and g.reference_ok and self.stats is not None)
@@ -391,14 +398,16 @@ class App:
         enable(self.port_entry,ready and g is None);enable(self.home_btn,ready and g is not None)
         enable(self.probe_btn,ready and home);enable(self.pass_probe_btn,ready and home);enable(self.disconnect_btn,ready and g is not None)
         enable(self.diag_btn,ready and home and not g.tool_pending)
-        enable(self.scan_btn,ready and z and self.probe_ok and self.program is not None and not g.tool_pending)
+        enable(self.scan_btn,ready and xy and z and self.probe_ok and self.program is not None and not g.tool_pending)
+        enable(self.scan_recheck_btn,ready and home and self.probe_ok and bool(self.program and self.measure and self.measure.get("scan_pending") and not self.measure.get("simulated")) and not g.tool_pending)
+        enable(self.saved_xy_btn,ready and home and not g.tool_pending)
         enable(self.full_check,ready and bool(self.program and self.program.finishes))
         enable(self.demo_btn,ready and g is None and self.program is not None)
         enable(self.stop_btn,self.busy);enable(self.run_btn,ready);enable(self.refresh_btn,ready and g is not None)
         for b in self.jog_buttons:enable(b,(ready and home) or b is self.hold_widget)
         for b in [self.raise_btn,self.zero_btn]:enable(b,ready and home)
-        for b in [self.xy_step,self.z_step]:b.configure(state="readonly" if ready and home else "disabled")
-        enable(self.z_btn,ready and xy and self.probe_ok and not g.tool_pending)
+        for b in [self.xy_step,self.z_step]:b.configure(state="normal" if ready and home else "disabled")
+        enable(self.z_btn,ready and home and self.probe_ok and not g.tool_pending)
         enable(self.zero_btn,ready and home and not g.tool_pending)
         for e in self.entries+[self.dist_entry,self.zfeed_entry,self.initial_search_entry]+self.pass_entries:enable(e,ready)
         enable(self.plus_btn,ready and matching and last_depth(self.measure)<.10-1e-7)
@@ -448,7 +457,7 @@ class App:
     def invalidate(self):
         self.live_map=False
         if self.measure is not None and not self.measure.get("simulated",True):
-            self.mapkind.set("CARTE À REVALIDER — CONTRÔLE COURT")
+            self.mapkind.set("CARTE CONSERVÉE — NON VALIDÉE" if self.measure.get("scan_pending") else "CARTE À REVALIDER — CONTRÔLE COURT")
     def display_snapshot(self,s):
         self.last_snapshot=s
         self.coords.set("X {:.2f}  Y {:.2f}  Z {:.3f}".format(*s['work']))
@@ -496,18 +505,26 @@ class App:
             if self.hold_event.is_set():self.hold_stamp=time.monotonic()
         self.root.after(60,self.jog_heartbeat)
     def jog(self,a,sign):
-        try:d=float((self.jog_z if a=='Z' else self.jog_xy).get())*sign
-        except ValueError:return
-        if a=="Z" and d < -1 and not messagebox.askyesno("Descente de 5 mm","La fraise est-elle clairement à plus de 5 mm de tout obstacle ? Utilisez un petit pas près du cuivre."):return
+        try:
+            d=float((self.jog_z if a=='Z' else self.jog_xy).get().replace(",","."))
+            need(math.isfinite(d) and .001<=d<=(5 if a=='Z' else 50),"Saisir un pas positif de 0,001 à {} mm.".format(5 if a=='Z' else 50))
+            d*=sign
+        except Exception as e:messagebox.showerror("Pas manuel",str(e));return
+        if a=="Z" and d < -1 and not messagebox.askyesno("Descente de {:g} mm".format(-d),"La fraise est-elle clairement à plus de {:g} mm de tout obstacle ? Utilisez un petit pas près du cuivre.".format(-d)):return
         self.invalidate();self.begin("Déplacement "+a,lambda:self.g.jog(a,d))
     def raise_z(self):
         self.invalidate();self.begin("Remontée Z",self.g.raise_z)
+    def use_saved_xy(self):
+        if not self.g or not self.homed:return
+        if not messagebox.askyesno("G54 mémorisé","Confirmer que le zéro XY enregistré correspond exactement au PCB actuellement fixé. Aucun mouvement et aucune écriture du G54."):return
+        self.invalidate();self.begin("XY mémorisé confirmé",self.g.use_saved_xy)
     def zero_xy(self):
-        if not messagebox.askyesno("Origine XY","Définir ici X=0 et Y=0 du PCB ? Aucun mouvement. La référence Z sera à refaire."):return
-        self.invalidate();self.begin("Zéro XY",self.g.zero_xy)
+        if not messagebox.askyesno("Origine XY","Définir ici X=0 et Y=0 du PCB ? Aucun mouvement. Toute carte existante devra être contrôlée."):return
+        keep=bool(self.g.z_ready and messagebox.askyesno("Z existant","Conserver le zéro Z déjà mesuré ? OUI uniquement si la plaque et l’outil sont exactement les mêmes."))
+        self.invalidate();self.begin("Zéro XY",lambda:self.g.zero_xy(preserve_z=keep))
     def zero_z(self):
-        if not self.g or not self.homed or not self.g.xy_ready:
-            messagebox.showinfo("Zéro Z","Connecter, faire le homing, définir XY puis placer l’outil au-dessus du cuivre.");return
+        if not self.g or not self.homed:
+            messagebox.showinfo("Zéro Z","Connecter, faire le homing puis placer l’outil au-dessus du cuivre.");return
         if not self.probe_ok:
             self.verify_probe();return
         try:
@@ -541,6 +558,8 @@ class App:
         self.final_depth.set("{:.3f}".format(min(.100,last_depth(self.measure)+.010)))
         self.pass_step.set("0.010");self.refresh_plan()
     def recheck(self,profile="isolation"):
+        if self.measure and self.measure.get("scan_pending"):
+            self.revalidate_scan();return
         if profile=="finish":
             try:
                 f,points=self.tool_context()
@@ -640,6 +659,8 @@ class App:
             self.begin("Préparation reprise",lambda:self.g.recover_drill(self.program,self.measure,f,confirmed=True,legacy_first_hole=legacy))
         except Exception as e:messagebox.showerror("Reprise refusée",str(e))
     def iso_tool(self):
+        if self.measure and self.measure.get("scan_pending"):
+            self.revalidate_scan();return
         self.finish_choice.set(ISO_TOOL)
         if self.measure is None:
             self.zero_z();return
@@ -848,7 +869,9 @@ class App:
         self.summary.set("0 point mesuré");self.details.set("Le maillage doit être entièrement mesuré avant correction.")
         self.view="map";self.progress["value"]=0;self.step.set("0 / "+str(len(xs)*len(ys)));self.draw()
     def scan(self):
-        try: cfg,xs,ys=self.config()
+        try:
+            cfg,xs,ys=self.config()
+            tolerance=scan_tolerance(float(self.scan_tol.get().replace(",",".")))
         except Exception as e:messagebox.showerror("Maillage",str(e));return
         info=("Confirmer :\n• G54 XY et Z préparés ici, même outil.\n"
               "• Cuivre nu CONTINU (pas d'îlots gravés), bien fixé.\n"
@@ -858,18 +881,35 @@ class App:
               "• Z bas est accessible dans la course ; arrêt matériel prêt.\n\n"
               "{} points, X {:.2f}–{:.2f}, Y {:.2f}–{:.2f}.\n"
               "Le scan peut durer 10–15 minutes. Restez à la machine.").format(len(xs)*len(ys),*cfg[0])
+        if self.measure and self.measure.get('scan_pending'):
+            if not messagebox.askyesno("Nouvelle carte","Une carte complète non validée est disponible. Lancer quand même une nouvelle cartographie ? La dernière carte sera remplacée si la mesure se termine."):return
         if not messagebox.askyesno("Palpage RÉEL",info):return
         self.init_scan(xs,ys,False)
-        self.begin("Palpage réel",lambda:self.g.scan_program(self.program,cfg,on_point=lambda *a:self.events.put(("point",*a))))
+        self.begin("Palpage réel",lambda:self.g.scan_program(self.program,cfg,on_point=lambda *a:self.events.put(("point",*a)),tolerance=tolerance))
+    def revalidate_scan(self):
+        try:
+            need(self.g and self.homed and self.probe_ok,"Connecter, homing et test des clips requis. Ne pas refaire les zéros.")
+            need(self.program and self.measure and self.measure.get("scan_pending") and not self.measure.get("simulated"),"Charger une carte réelle complète en attente et son NC.")
+            validate_reuse(self.program,self.measure,allow_pending=True)
+            tolerance=scan_tolerance(float(self.scan_tol.get().replace(",",".")))
+            points=scan_recheck_points(self.measure)
+        except Exception as e:messagebox.showerror("Recontrôle",str(e));return
+        listing="\n".join("X {:.2f} Y {:.2f}, Z attendu {:+.3f}".format(*p) for p in points)
+        if not messagebox.askyesno("Recontrôle de la carte conservée",
+            "Même PCB immobile, même outil, G54 inchangé et cuivre intact sur les quatre points ? Clips raccordés, broche arrêtée, passage libre et arrêt matériel à portée.\n\n"+listing+
+            "\n\n3 contacts par point, avance du scan d’origine, dérive maxi {:.3f} mm et répétabilité 0,010 mm. Une dérive de 0,030 mm représente toute une passe de gravure. Aucun zéro ni mesure de grille modifiés. Continuer ?".format(tolerance)):return
+        self.invalidate()
+        self.begin("Recontrôle cartographie",lambda:self.g.revalidate_scan(self.program,self.measure,tolerance))
     def run_demo(self):
-        try:cfg,xs,ys=self.config()
+        try:
+            cfg,xs,ys=self.config();tolerance=scan_tolerance(float(self.scan_tol.get().replace(",",".")))
         except Exception as e:messagebox.showerror("Maillage",str(e));return
         self.init_scan(xs,ys,True)
         def fn():
             g=GRBL(FakeTransport(),self.log,self.cancel)
             try:
                 g.connect();g.home();g.probe_verified=True
-                m=g.scan(*cfg,on_point=lambda *a:self.events.put(("point",*a)));m["program_digest"]=self.program.digest;m["project_digest"]=project_key(self.program);return m
+                m=g.scan(*cfg,on_point=lambda *a:self.events.put(("point",*a)),tolerance=tolerance);m["program_digest"]=self.program.digest;m["project_digest"]=project_key(self.program);return m
             finally:g.close()
         self.begin("Simulation",fn)
     def stop(self):
@@ -894,6 +934,13 @@ class App:
             self.summary.set("Min {:+.3f}  ·  Max {:+.3f}  ·  Écart {:.3f} mm".format(lo,hi,hi-lo))
             previous=last_depth(self.measure)
             self.pass_status.set("Dernière : {:.3f} mm".format(previous))
+            if self.measure.get('scan_pending'):
+                closure=self.measure['scan_initial_closure']
+                self.details.set("Dérive finale {:+.3f} mm · limite {:.3f} · répétabilité {:.3f} mm. Carte conservée ; recontrôler les 4 points.".format(closure['drift'],closure['tolerance'],closure['repeat']))
+                if self.program:
+                    validate_reuse(self.program,self.measure,allow_pending=True)
+                    self.ref_preview=scan_recheck_points(self.measure)
+                return
             if self.program is not None:
                 validate_reuse(self.program,self.measure);self.map_matches=True
                 try:self.ref_preview=reference_points(self.program,self.measure)
@@ -906,11 +953,13 @@ class App:
             else:self.details.set("Charger le NC original de cette carte.")
         except Exception as e:self.details.set("Correction refusée : "+str(e))
     def complete_map(self,m,live):
-        self.measure=m;self.partial=None;self.live_map=live and not m["simulated"];self.view="map"
+        self.measure=m;self.partial=None;self.live_map=live and not m["simulated"] and not m.get("scan_pending");self.view="map"
         self.mapkind.set("SIMULATION — EXPORT MACHINE BLOQUÉ" if m["simulated"] else
                          ("CARTE RÉELLE — À VÉRIFIER" if live else "CARTE IMPORTÉE — CONTRÔLE COURT REQUIS"))
         self.suggest_plan();self.recalc();self.draw()
-        if not m['simulated']:self.tabs.select(2)
+        if m.get('scan_pending'):
+            self.mapkind.set("CARTE CONSERVÉE — NON VALIDÉE");self.tabs.select(1)
+        elif not m['simulated']:self.tabs.select(2)
     def mark_disk_pending(self,tag):
         try:
             LAST_MAP.parent.mkdir(exist_ok=True)
@@ -982,6 +1031,9 @@ class App:
                         self.live_map=name=="Perçage"
                         self.mapkind.set("CARTE CONSERVÉE — CHANGER OUTIL" if self.live_map else "PCB TERMINÉ — CARTE NON RÉUTILISABLE")
                         self.recalc();self.draw();self.autosave();self.tabs.select(3)
+                    elif name=="Recontrôle cartographie":
+                        self.complete_map(result,True);self.autosave()
+                        self.mapkind.set("CARTE REVALIDÉE — RETIRER LES CLIPS")
                     elif name=="Contrôle carte":
                         self.live_map=True;self.mapkind.set("CARTE FINITION VALIDÉE (±0,050 mm) — RETIRER CLIPS" if self.g.reference_profile=="finish" else "CARTE GRAVURE VALIDÉE (±0,010 mm) — RETIRER CLIPS")
                         self.recalc();self.draw();self.autosave();self.tabs.select(3 if self.g.reference_profile=="finish" else 2)
@@ -990,10 +1042,14 @@ class App:
                     elif name=="Test du palpeur":self.probe_ok=True
                     elif name in ("Palpage réel","Simulation"):
                         self.complete_map(result,name=="Palpage réel")
-                        if name=="Palpage réel":self.autosave()
+                        if name=="Palpage réel":
+                            self.autosave()
+                            if result.get("scan_pending"):
+                                self.operation.set("Carte conservée — non validée")
+                                messagebox.showwarning("Cartographie conservée","Tous les points sont sauvegardés. "+self.details.get()+"\n\nRefaire uniquement le contrôle court après inspection. Ne pas refaire les zéros ni déplacer la plaque ou changer l’outil.")
                     if name in ("Gravure réelle","Perçage","Détourage"):self.pending_tag=None
                     if self.g:self.homed=self.g.homed;self.probe_ok=self.g.probe_verified
-                    self.status.set(("Connecté — "+name+" OK") if self.g else name+" terminée")
+                    self.status.set("Carte complète à recontrôler" if name=="Palpage réel" and self.measure and self.measure.get("scan_pending") else (("Connecté — "+name+" OK") if self.g else name+" terminée"))
                     self.update_buttons()
                 elif typ=="maprefused":
                     _,name,msg=e;self.busy=False
@@ -1003,7 +1059,7 @@ class App:
                     self.details.set(msg)
                     self.status.set("Contrôle hors tolérance — pas de reset")
                     self.log("CONTRÔLE REFUSÉ : "+msg)
-                    if name=="Complément contour":self.autosave()
+                    if name in ("Complément contour","Recontrôle cartographie"):self.autosave()
                     self.draw();self.update_buttons()
                     messagebox.showwarning("Précision insuffisante",msg+"\n\nPas d’usinage autorisé. Le Z est dégagé et le homing conservé. Vérifier la plaque et relancer le contrôle seulement si tout est bien fixé.")
                 elif typ=="error":
@@ -1190,8 +1246,10 @@ class App:
                 m['last_depth']=round(old,4)
             last_depth(m)
             if self.g:self.g.invalidate_map()
+            if 'scan_tolerance' in m:self.scan_tol.set("{:.3f}".format(scan_tolerance(m['scan_tolerance'])))
             self.complete_map(m,False)
-            if not m['simulated']:self.tabs.select(2)
+            if m.get('scan_pending'):self.tabs.select(1)
+            elif not m['simulated']:self.tabs.select(2)
         except Exception as e:messagebox.showerror("Carte refusée",str(e))
         self.update_buttons()
     def export_nc(self):

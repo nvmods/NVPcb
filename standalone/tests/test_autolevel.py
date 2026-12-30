@@ -29,7 +29,7 @@ class Core(unittest.TestCase):
         self.assertEqual(self.p.depth,-.03)
         self.assertEqual(self.p.bounds,(7.05,66.715,3.05,63.025))
     def test_map(self):
-        self.assertEqual(self.g.t.probes,75)
+        self.assertEqual(self.g.t.probes,77)
         self.assertEqual(self.m["reference_samples"][0],self.m["reference_final"])
         lo,hi=validate_grid(self.m)
         self.assertAlmostEqual(hi-lo,.271,places=3)
@@ -150,8 +150,12 @@ class Hardware(unittest.TestCase):
                     s="[PRB:"+",".join(fmt(x) for x in vals)+":1]"
                 super().line(s)
         t=Drift();g=ready(t)
-        with self.assertRaisesRegex(SafetyError,"dérive"):g.scan(self.p.bounds,9,8,2,-1,15)
-        self.assertFalse(g.homed)
+        m=g.scan(self.p.bounds,9,8,2,-1,15)
+        self.assertTrue(m['scan_pending'])
+        self.assertTrue(g.homed)
+        self.assertAlmostEqual(m['scan_initial_closure']['drift'],0,places=4)
+        self.assertAlmostEqual(m['scan_initial_closure']['repeat'],.025,places=4)
+        with self.assertRaises(SafetyError):compile_program(self.p,m)
     def test_first_point_repeatability(self):
         class Unstable(FakeTransport):
             def line(self,s):

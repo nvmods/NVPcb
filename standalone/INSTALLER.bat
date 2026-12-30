@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-echo Installation locale NVPcb R12 - aucun contact avec la CNC.
+echo Installation locale NVPcb R13 - aucun contact avec la CNC.
 if not exist ".venv\Scripts\python.exe" (
     call "%~dp0CHOISIR_PYTHON.bat"
     if errorlevel 1 goto failed

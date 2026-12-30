@@ -1,7 +1,7 @@
 """Depth planning and persistent-map validation; no serial side effects."""
 import math
 from dataclasses import replace
-from autolevel_core import need, finite, validate_grid, MAX_DEPTH, MIN_CUT, EPS
+from autolevel_core import need, finite, validate_grid, MAX_DEPTH, MIN_CUT, EPS, scan_check, scan_tolerance, require_scan_ready
 
 TOL=.010
 MAX_INCREMENT=.030
@@ -33,8 +33,9 @@ def last_depth(m):
     return float(v)
 
 
-def validate_reuse(p,m):
+def validate_reuse(p,m,allow_pending=False):
     validate_grid(m)
+    if not allow_pending:require_scan_ready(m)
     expected=(m['x'][0],m['x'][-1],m['y'][0],m['y'][-1])
     from finishing import covers, project_key, finish_by_digest, edge_values
     if 'project_digest' in m:
@@ -56,8 +57,21 @@ def validate_reuse(p,m):
         need(m['program_digest']==p.digest,'Le NC original est différent de celui de la carte.')
     v=m.get('reference_samples'); end=m.get('reference_final'); z=m['z'][0][0]
     need(isinstance(v,list) and len(v)==3 and all(finite(a) for a in v) and finite(end),'Carte sans contrôle de référence enregistré.')
-    need(max(v)-min(v)<=TOL+EPS and abs(sorted(v)[1]-z)<=.001 and abs(end-z)<=TOL+EPS,
-         'Carte issue d’un palpage non validé.')
+    need(max(v)-min(v)<=TOL+EPS and abs(sorted(v)[1]-z)<=.001,
+         'Référence initiale de carte non validée.')
+    if 'reference_final_samples' in m:
+        tolerance=scan_tolerance(m.get('scan_tolerance'))
+        need(isinstance(m.get('scan_pending'),bool),'État de validation carte absent.')
+        samples=m['reference_final_samples']
+        drift,repeat,accepted=scan_check(samples,z,tolerance)
+        need(abs(sorted(samples)[1]-end)<=EPS,'Référence finale incohérente.')
+        if m['scan_pending']:
+            need(allow_pending and last_depth(m)==0 and not m.get('done_finish'),
+                 'Carte non validée : contrôle de cartographie requis.')
+        else:
+            need(accepted,'Carte issue d’un palpage non validé.')
+    else:
+        need(not m.get('scan_pending') and abs(end-z)<=TOL+EPS,'Carte issue d’un palpage non validé.')
     need(all(b-a<=15+EPS for ar in (m['x'],m['y']) for a,b in zip(ar,ar[1:])), 'Maillage trop lâche.')
     last_depth(m)
     return m
@@ -126,3 +140,13 @@ def reference_points(p,m):
         chosen.append(q);candidates.remove(q)
     need(not m.get('recovery_outline') or len(chosen)==3,'Trois points de cuivre intérieur intacts requis pour la reprise.')
     return [q[:3] for q in chosen]
+
+def scan_recheck_points(m):
+    """Four spread nodes from a complete, unmachined grid. No interpolation."""
+    validate_grid(m)
+    nx=len(m['x']);ny=len(m['y'])
+    indices=[(0,0),(nx-1,ny-1),(nx-1,0),(nx//2,ny//2)]
+    # For 2x2 the centre duplicates the far corner; add the remaining corner.
+    indices.append((0,ny-1))
+    unique=list(dict.fromkeys(indices))[:4]
+    return [(m['x'][i],m['y'][j],m['z'][j][i]) for i,j in unique]

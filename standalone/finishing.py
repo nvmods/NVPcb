@@ -231,6 +231,8 @@ def surface(f,m):
     return get
 
 def compile_finish(f,m):
+    from autolevel_core import require_scan_ready
+    require_scan_ready(m)
     validate_grid(m);h=surface(f,m);full=covers(m,f.bounds)
     zs=[z for row in m['z'] for z in row]
     if f.mode=='outline' and not full:zs+=list(edge_values(m,f.bounds).values())

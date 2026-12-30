@@ -32,6 +32,27 @@ MAX_POINT_NEIGHBOR = 0.50
 MARGIN = 0.2
 SEGMENT_MM = 0.5
 MAX_LINES = 300000
+SCAN_REPEAT_TOL = .010
+SCAN_TOL_DEFAULT = .020
+SCAN_TOL_MIN = .010
+SCAN_TOL_MAX = .030
+
+def scan_tolerance(value):
+    need(finite(value) and SCAN_TOL_MIN <= value <= SCAN_TOL_MAX,
+         "Tolérance de dérive : 0,010 à 0,030 mm.")
+    return float(value)
+
+def scan_check(samples, reference, tolerance):
+    tolerance=scan_tolerance(tolerance)
+    need(isinstance(samples,list) and len(samples)==3 and all(finite(v) for v in samples),
+         "Trois contacts finaux requis.")
+    drift=sorted(samples)[1]-reference
+    repeat=max(samples)-min(samples)
+    return drift,repeat,abs(drift)<=tolerance+EPS and repeat<=SCAN_REPEAT_TOL+EPS
+
+def require_scan_ready(m):
+    need(not m.get("scan_pending"), "Cartographie conservée mais non validée : recontrôler avant usinage.")
+
 
 def fmt(v):
     need(finite(v), "Coordonnée invalide.")
@@ -258,6 +279,7 @@ def interpolate_segment(m,a,b):
         prev=t
 
 def compile_program(p,m):
+    require_scan_ready(m)
     lo,hi=validate_grid(m)
     x0,x1,y0,y1=p.bounds
     bracket(m["x"],x0); bracket(m["x"],x1)
@@ -271,7 +293,7 @@ def compile_program(p,m):
             check_machine(work_to_machine((x,y,safe),off),tr,"Plan rapide")
             check_machine(work_to_machine((x,y,lo+p.depth),off),tr,"Plan de coupe")
     refz=m["z"][0][0]
-    out=["(NVPCB R12 - GRAVURE UNIQUEMENT)",
+    out=["(NVPCB R13 - GRAVURE UNIQUEMENT)",
          "(SIMULATION - INTERDIT MACHINE)" if m["simulated"] else "(CARTE MESUREE - verifier physiquement avant usage)",
          "(G54 X{} Y{} Z{})".format(*(fmt(a) for a in off)),
          "(REF X{} Y{} Z{} - NE PAS REZERO)".format(fmt(m["x"][0]),fmt(m["y"][0]),fmt(refz)),

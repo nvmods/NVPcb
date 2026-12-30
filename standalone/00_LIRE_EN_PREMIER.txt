@@ -1,9 +1,9 @@
-NVPcb R12 - atelier PCB autonome / GRBL 1.1
+NVPcb R13 - atelier PCB autonome / GRBL 1.1
 ==========================================
 
 INSTALLATION Windows 10/11 x64
 Version portable si l'action GitHub Windows est terminee : decompresser
-l'archive complete NVPcb-R12-Windows-x64 et lancer NVPcb.exe.
+l'archive complete NVPcb-R13-Windows-x64 et lancer NVPcb.exe.
 Ne pas supprimer _internal. Pas de Python ni Java requis pour le portable.
 Version sources : installer Python 3.13 x64 complet (Tcl/Tk, pip), puis
 decompresser ce dossier et lancer INSTALLER.bat une fois, puis LANCER.bat.
@@ -11,7 +11,36 @@ https://www.python.org/downloads/windows/
 Si Python et Tkinter existent deja, le script cherche l'interpreteur
 directement. Il installe pyserial 3.5 dans .venv. TESTER.bat = tests locaux.
 
-R12 : UN PROJET, PLUSIEURS OPERATIONS
+R13 : CARTE CONSERVEE ET JOG LIBRE
+- Dérive mm dans Cartographie Z : 0,020 mm par defaut, reglable de
+  0,010 a 0,030 mm. La repetabilite des contacts reste limitee a 0,010.
+  Attention : 0,030 mm correspond a la profondeur d'une passe typique.
+- Apres tous les points, le logiciel mesure 3 fois le premier point,
+  affiche la derive de la mediane et la repetabilite. Si hors tolerance
+  mais tous les mouvements et contacts confirmes, il sauvegarde le
+  maillage complet NON VALIDE dans sessions/derniere_carte.json.
+  Homing conserve, pas de reset. Pas d'usinage/export de carte en attente.
+- Cliquer Recontrôler carte conservée : meme outil, meme plaque, meme
+  G54, meme NC, clips et cuivre intact. 4 points repartis / 12 contacts,
+  avance du scan d'origine. Si la derive et la dispersion sont dans
+  la tolerance, et la repetabilite <= 0,010 mm, la carte devient valide.
+  Aucun point du maillage, aucun G54 modifies. Sinon elle reste en attente.
+  Ne pas refaire le zero ou changer outil pour sauver la carte.
+  En cas d'alarme GRBL/position invalide : arret et homing obligatoires.
+  Une carte refusee anciennement par R12 et non sauvegardee ne peut pas
+  etre recuperee automatiquement. Pour une nouvelle session, charger
+  le NC d'origine, Derniere, Homing, test clips et Recontrôler.
+- Mode Pas a pas : saisir directement Pas XY et Pas Z, avec point ou
+  virgule (0,001 a 50 mm XY ; 0,001 a 5 mm Z). Les listes restent des
+  raccourcis. Le mode Maintien reste par petits segments de securite
+  (XY 0,5 mm ; Z 0,1 mm), independants du pas saisi.
+- Palper Z depuis le haut fonctionne apres homing + test clips sans
+  zero XY prealable. Conserver XY memorise (G54) confirme explicitement
+  l'origine existante sans ecrire GRBL. Si XY est defini apres Z,
+  possibilite de conserver le Z (meme outil et meme plaque seulement).
+  Les deux origines restent requises pour une nouvelle cartographie.
+
+R13 : UN PROJET, PLUSIEURS OPERATIONS
 - Charger le NC isolation original. Les fichiers voisins 03_Percage...
   et 06/07/08_Detourage... (ou autre numero) sont reconnus dans le meme
   dossier si le NC isolation est nomme 01_Isolation... .
@@ -76,7 +105,7 @@ profondeurs et les attaches codees. Mesurer l'epaisseur reelle du PCB
 et verifier le martyr ; la peau residuelle est nominale.
 Les cycles G81/G83, arcs, G91, changements d'origine, macros, M6 et
 G-code arbitraire ne sont pas pris en charge. Gerber/Excellon direct
-et laser ne sont pas inclus dans la R12 autonome.
+et laser ne sont pas inclus dans la R13 autonome.
 Pour une reprise de contour : seulement PREMIERE passe interrompue,
 fixation intacte, et profil doux avec peau de meme trajectoire/profondeurs.
 Pour les perçages : reprendre depuis le premier trou apres inspection.
@@ -87,4 +116,4 @@ Utiliser d'abord la simulation hors machine, puis homing machine vide,
 palpage sur chute et parcours a vide sous surveillance. Les tests de
 logiciel sont executes sur simulateur, pas sur la CNC physique.
 HISTORIQUE_R10_4.txt documente les anciennes versions ; en cas de
-contradiction, suivre le present guide R12.
+contradiction, suivre le present guide R13.
