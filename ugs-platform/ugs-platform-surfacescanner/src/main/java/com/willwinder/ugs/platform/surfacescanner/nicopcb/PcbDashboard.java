@@ -17,13 +17,15 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.File;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 
-/** R06 operator workspace. All machine I/O goes through the existing UGS backend. */
+/** R07 operator workspace. All machine I/O goes through the existing UGS backend. */
 final class PcbDashboard extends JPanel implements UGSEventListener {
     private final JLabel state=PcbUi.muted("Déconnecté"), file=PcbUi.title("Aucun programme NC"),
         percent=PcbUi.label("—",28,PcbUi.CYAN,true), detail=PcbUi.muted("En attente d’un programme"),
@@ -36,6 +38,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
             int h=Math.max(2,Math.min(8,getHeight()));int y=(getHeight()-h)/2;g.setColor(PcbUi.FIELD);g.fillRoundRect(0,y,getWidth(),h,h,h);g.setColor(PcbUi.CYAN);
             int w=(int)Math.round(getWidth()*getPercentComplete());if(w>0)g.fillRoundRect(0,y,w,h,h,h);g.dispose();}
     };
+    private final JButton raiseZ=PcbUi.button("Dégager Z");
     private final JButton laserNc=PcbUi.button("Ouvrir NC laser");
     private final JButton pause=PcbUi.button("Ⅱ Pause",PcbUi.PAUSE), cancel=PcbUi.button("■ Arrêter",PcbUi.RED),
         home=PcbUi.button("Homing"), zeroXY=PcbUi.button("Zéro XY"), start=PcbUi.button("▶ Lancer",PcbUi.PRIMARY),
@@ -51,7 +54,21 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     private final ArrayBlockingQueue<String> logs=new ArrayBlockingQueue<>(512);
     private final ArrayList<JButton> jogButtons=new ArrayList<>();
     private final PcbToolpathPanel toolpath=new PcbToolpathPanel();
-    private final PcbPreparationPanel preparation;
+    private final PcbWorkshopPanel preparation;
+    private final Path sessionPath=Path.of(System.getProperty("user.home"),".nvpcb","sessions","derniere_carte.json");
+    private final AtomicBoolean liveStop=new AtomicBoolean(),livePause=new AtomicBoolean();
+    private final PcbLiveController workshop;
+    private boolean liveActive,liveMachining,liveDisplay,liveSuccess;
+    private int liveDone,liveTotal;
+    private long liveStarted;
+    private String liveName="";
+    private Object connectedController;
+    
+    private final java.util.concurrent.ExecutorService diskJournal=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"NVPcb-log");t.setDaemon(true);return t;});
+    private void liveLog(String line){
+        if(!logs.offer(line)){logs.poll();logs.offer(line);}
+        diskJournal.execute(()->{try{var p=sessionPath.resolveSibling("journal_grbl.log");java.nio.file.Files.createDirectories(p.getParent());java.nio.file.Files.writeString(p,java.time.Instant.now()+" "+line+System.lineSeparator(),java.nio.file.StandardOpenOption.CREATE,java.nio.file.StandardOpenOption.APPEND);}catch(Exception ignored){}});
+    }
     private final JPanel canvasCards=PcbUi.panel(new CardLayout()), rightCards=PcbUi.panel(new CardLayout());
     private final Timer ticker=new Timer(200,e->refresh());
     private final MessageListener messageListener=(type,message)->{if(message!=null){String s=message.length()>1024?message.substring(0,1024):message;if(!logs.offer(s)){logs.poll();logs.offer(s);}}};
@@ -69,7 +86,9 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     private boolean previewDirty=true;
     PcbDashboard(){
         super(new BorderLayout(8,8));setBackground(PcbUi.BG);setBorder(new EmptyBorder(8,8,8,8));
-        preparation=new PcbPreparationPanel(this::importDesign,this::openNc,this::openScan,()->selectMap(true));
+        workshop=new PcbLiveController(sessionPath,this::liveLog,(done,total)->SwingUtilities.invokeLater(()->{liveDone=done;liveTotal=total;if(liveMachining)toolpath.acknowledge(done);}));
+        workshop.preview(commands->SwingUtilities.invokeLater(()->{toolpath.loadWorkshop(commands);selectMap(false);}));
+        preparation=new PcbWorkshopPanel(workshop,this::performLive,livePause::get,this::importDesign,this::openNc,()->selectMap(true),sessionPath);
         add(buildHeader(),BorderLayout.NORTH);
         JPanel body=new JPanel(new BorderLayout(8,0));body.setOpaque(false);
         JPanel left=buildLeft();left.setPreferredSize(new Dimension(200,510));body.add(left,BorderLayout.WEST);
@@ -79,18 +98,18 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         addHierarchyListener(e->{if((e.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0){if(!isShowing())stopHold();else watchWindow();}});
         cnc.addActionListener(e->selectProfile(false));laser.addActionListener(e->selectProfile(true));
         connect.addActionListener(e->toggleConnection());open.addActionListener(e->openNc());importDesign.addActionListener(e->importDesign());
-        home.addActionListener(e->{if(canHome())perform(()->{if(!canHomeIgnoringBusy())throw new IllegalStateException("État machine modifié.");backend.performHomingCycle();});});
+        home.addActionListener(e->{if(canHome()){if(!laserSelected){if(JOptionPane.showConfirmDialog(this,"Broche arrêtée, outil et axes dégagés. Homing 3018 (G54 conservé, G92/TLO temporaires annulés) ?","Homing",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)performLive("Homing",false,workshop::home);}else perform(()->{if(!canHomeIgnoringBusy())throw new IllegalStateException("État machine modifié.");backend.performHomingCycle();});}});
         zeroXY.addActionListener(e->zero(new PartialPosition(0.0,0.0,null,Units.MM)));
-        probe.addActionListener(e->openProbe());changeTool.addActionListener(e->changeTool());
-        start.addActionListener(e->launch());pause.addActionListener(e->{var b=backend;if(b!=null&&!busy&&!stopPending&&held==null&&(b.canPause()||b.isPaused()))perform(b::pauseResume);});
-        cancel.addActionListener(e->{var b=backend;if(held!=null){stopHold();return;}if(b!=null&&b.canCancel())stopProgram(b);});
+        probe.addActionListener(e->{if(!laserSelected)preparation.zero();else openProbe();});changeTool.addActionListener(e->{if(!laserSelected)preparation.position();else changeTool();});
+        start.addActionListener(e->launch());pause.addActionListener(e->{if(liveActive&&liveMachining){livePause.set(!livePause.get());refresh();return;}var b=backend;if(b!=null&&!busy&&!stopPending&&held==null&&(b.canPause()||b.isPaused()))perform(b::pauseResume);});
+        cancel.addActionListener(e->{if(liveActive){liveStop.set(true);livePause.set(false);liveLog("ARRÊT demandé — tenir arrêt matériel accessible");return;}var b=backend;if(held!=null){stopHold();return;}if(b!=null&&b.canCancel())stopProgram(b);});
         pathTab.addActionListener(e->selectMap(false));mapTab.addActionListener(e->selectMap(true));rapid.addActionListener(e->toolpath.setRapid(rapid.isSelected()));
         hold.addActionListener(e->stopHold());PcbUi.input(hold);PcbUi.input(rapid);
         refresh();
     }
     private JPanel buildHeader(){
         JPanel h=PcbUi.card(new BorderLayout(9,0));
-        JPanel logo=PcbUi.panel(new BorderLayout(5,0));JLabel nv=PcbUi.label("NV",15,Color.WHITE,true);nv.setOpaque(true);nv.setBackground(PcbUi.PRIMARY);nv.setHorizontalAlignment(SwingConstants.CENTER);nv.setPreferredSize(new Dimension(32,32));logo.add(nv,BorderLayout.WEST);logo.add(PcbUi.label("NVPcb R06",19,PcbUi.TEXT,true),BorderLayout.CENTER);h.add(logo,BorderLayout.WEST);
+        JPanel logo=PcbUi.panel(new BorderLayout(5,0));JLabel nv=PcbUi.label("NV",15,Color.WHITE,true);nv.setOpaque(true);nv.setBackground(PcbUi.PRIMARY);nv.setHorizontalAlignment(SwingConstants.CENTER);nv.setPreferredSize(new Dimension(32,32));logo.add(nv,BorderLayout.WEST);logo.add(PcbUi.label("NVPcb R07",19,PcbUi.TEXT,true),BorderLayout.CENTER);h.add(logo,BorderLayout.WEST);
         JPanel mode=PcbUi.panel(new FlowLayout(FlowLayout.LEADING,5,0));cnc.setPreferredSize(new Dimension(94,30));laser.setPreferredSize(new Dimension(94,30));mode.add(cnc);mode.add(laser);h.add(mode,BorderLayout.CENTER);
         JPanel link=PcbUi.panel(new FlowLayout(FlowLayout.RIGHT,5,0));PcbUi.input(port);port.setPreferredSize(new Dimension(77,28));port.setToolTipText("Port GRBL configuré dans UGS ; modifiable avant connexion.");
         link.add(state);link.add(port);link.add(connect);h.add(link,BorderLayout.EAST);return h;
@@ -115,7 +134,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         z.add(jog("Z+",0,0,1));z.add(jog("Z−",0,0,-1));z.setPreferredSize(new Dimension(39,90));pad.add(xy,BorderLayout.CENTER);pad.add(z,BorderLayout.EAST);PcbUi.add(p,pad,96);
         PcbUi.gap(p,6);PcbUi.add(p,PcbUi.muted("Pas (mm)"),14);step.setEditor(new JSpinner.NumberEditor(step,"0.00"));PcbUi.input(step);
         PcbUi.add(p,PcbUi.row(step,hold),27);PcbUi.gap(p,5);PcbUi.add(p,PcbUi.muted("Avance (mm/min)"),14);PcbUi.input(feed);PcbUi.add(p,feed,26);
-        PcbUi.gap(p,7);PcbUi.separator(p);PcbUi.gap(p,6);PcbUi.add(p,PcbUi.row(probe,changeTool),29);
+        PcbUi.gap(p,7);PcbUi.separator(p);PcbUi.gap(p,6);PcbUi.add(p,PcbUi.row(probe,changeTool),29);PcbUi.gap(p,3);PcbUi.add(p,raiseZ,26);raiseZ.addActionListener(e->performLive("Dégagement Z",false,workshop::raiseZ));
         JScrollPane s=PcbUi.scroll(p);s.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);s.getVerticalScrollBar().setUnitIncrement(15);shell.add(s,BorderLayout.CENTER);return shell;
     }
     private JPanel buildCenter(){
@@ -178,36 +197,44 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         port.setText(backend.getSettings().getPort());previewDirty=true;watchWindow();ticker.start();refresh();
     }
     void detach(){
+        if(liveActive){liveStop.set(true);livePause.set(false);}workshop.invalidate();
         stopHold();ticker.stop();eventGeneration++;if(continuous!=null){continuous.destroy();continuous=null;}
         if(backend!=null){backend.removeUGSEventListener(this);backend.removeMessageListener(messageListener);}
         if(attachedWindow!=null){attachedWindow.removeWindowListener(windowGuard);attachedWindow.removeWindowFocusListener(windowGuard);attachedWindow=null;}
         backend=null;counter=null;jogService=null;previewFile=null;previewDirty=true;streamKnown=false;fileLoading=false;outcome="";toolpath.load(null);logs.clear();
     }
     @Override public void UGSEvent(UGSEvent event){
-        long current=eventGeneration;
+        long current=eventGeneration;boolean workshopEvent=liveActive||busy;
         SwingUtilities.invokeLater(()->{if(current!=eventGeneration||backend==null)return;
             if(event instanceof FileStateEvent f&&(f.getFileState()==FileState.OPENING_FILE||f.getFileState()==FileState.FILE_LOADED||f.getFileState()==FileState.FILE_UNLOADED)){
                 outcome="";streamKnown=false;previewDirty=true;fileLoading=f.getFileState()==FileState.OPENING_FILE;toolpath.clearAcknowledged();
                 if(f.getFileState()==FileState.OPENING_FILE||f.getFileState()==FileState.FILE_UNLOADED){toolpath.load(null);previewFile=null;}
             }
             if(event instanceof StreamEvent s){switch(s.getType()){
-                case STREAM_STARTED -> {outcome="running";streamKnown=true;toolpath.clearAcknowledged();}
+                case STREAM_STARTED -> {workshop.invalidateReference();liveDisplay=false;outcome="running";streamKnown=true;toolpath.clearAcknowledged();}
                 case STREAM_CANCELED -> {outcome="cancelled";streamKnown=false;}
                 case STREAM_COMPLETE -> {outcome="finished";streamKnown=false;}
                 default -> { }
             }}
+            if(!workshopEvent&&event instanceof CommandEvent e&&e.getCommandEventType()==CommandEventType.COMMAND_COMPLETE&&e.getCommand().isOk()){
+                String command=e.getCommand().getCommandString().toUpperCase(Locale.ROOT);
+                if(command.matches(".*(?:G9[2]|G43|G49|G5[4-9]|G10).*")||command.startsWith("$H"))workshop.invalidate();
+            }
             if(event instanceof CommandEvent e&&streamKnown&&e.getCommandEventType()==CommandEventType.COMMAND_COMPLETE&&e.getCommand().isOk()&&!e.getCommand().isImmediate())toolpath.acknowledge(e.getCommand().getCommandNumber());
         });
     }
     private void refresh(){
         var b=backend;var c=counter;boolean connected=b!=null&&b.isConnected(),running=b!=null&&b.isSendingFile();
         ControllerState st=b==null?ControllerState.DISCONNECTED:b.getControllerState();
+        Object identity=connected?b.getController():null;
+        if(identity!=connectedController||!connected||st==ControllerState.ALARM&&!liveActive){connectedController=identity;if(!liveActive)workshop.invalidate();}
+        
         if(held!=null&&(!connected||running||st!=ControllerState.JOG&&st!=ControllerState.IDLE))stopHold();
         boolean manual=canManual(),free=!busy&&!stopPending&&!running&&held==null;
         state.setText(connected?st.name():(st==ControllerState.CONNECTING?"Connexion…":"Déconnecté"));state.setForeground(connected?PcbUi.GREEN:PcbUi.MUTED);
         connect.setText(connected?"Déconnecter":"Connecter");
         connect.setEnabled(b!=null&&free&&(st==ControllerState.DISCONNECTED||connected&&st!=ControllerState.CONNECTING));port.setEnabled(b!=null&&free&&st==ControllerState.DISCONNECTED);
-        cnc.setEnabled(free);laser.setEnabled(free);open.setEnabled(b!=null&&free&&(!connected||idle()));importDesign.setEnabled(open.isEnabled());laserNc.setEnabled(open.isEnabled());preparation.setInputEnabled(open.isEnabled(),manual&&!laserSelected);
+        cnc.setEnabled(free);laser.setEnabled(free);open.setEnabled(b!=null&&free&&(!connected||idle()));importDesign.setEnabled(open.isEnabled());laserNc.setEnabled(open.isEnabled());preparation.setInputEnabled(b!=null&&free&&(!connected||idle()),manual&&!laserSelected);
         String mode=laserMode();boolean matches=mode.equals(laserSelected?"1":"0");
         profileState.setText(!connected?"Déconnecté · "+(laserSelected?"Laser GRBL":"CNC 3018"):mode.isEmpty()?"$32 inconnu — lancement indisponible":"$32="+mode+(matches?" · profil cohérent":" · profil incompatible")+"  ·  "+st);
         profileState.setForeground(matches?PcbUi.GREEN:PcbUi.MUTED);
@@ -216,20 +243,26 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         toolpath.setTool(w);dimensions.setText(toolpath.dimensions());
         for(JButton j:jogButtons)j.setEnabled(manual||held==j);step.setEnabled(manual&&held==null);feed.setEnabled(manual&&held==null);
         hold.setEnabled(held==null&&manual&&b.getController()!=null&&b.getController().getCapabilities().hasContinuousJogging());
-        home.setEnabled(canHome());zeroXY.setEnabled(manual);probe.setEnabled(manual&&!laserSelected);changeTool.setEnabled(probe.isEnabled());mapTab.setEnabled(!laserSelected);
-        preparation.setMachineBusy(running||busy||stopPending||held!=null);start.setEnabled(canLaunch());pause.setEnabled(b!=null&&!busy&&!stopPending&&held==null&&(b.canPause()||b.isPaused()));cancel.setEnabled(held!=null||!stopPending&&b!=null&&b.canCancel());
-        pause.setText(b!=null&&b.isPaused()?"▶ Reprendre":"Ⅱ Pause");
+        home.setEnabled(canHome());zeroXY.setEnabled(manual);probe.setEnabled(manual&&!laserSelected&&workshop.homed());changeTool.setEnabled(probe.isEnabled());raiseZ.setEnabled(probe.isEnabled());mapTab.setEnabled(!laserSelected);
+        preparation.setMachineBusy(running||busy||stopPending||held!=null);start.setEnabled(canLaunch()&&!liveDisplay);pause.setEnabled(liveActive&&liveMachining||b!=null&&!busy&&!stopPending&&held==null&&(b.canPause()||b.isPaused()));cancel.setEnabled(liveActive||held!=null||!stopPending&&b!=null&&b.canCancel());
+        pause.setText(liveActive&&liveMachining?(livePause.get()?"▶ Reprendre":"Ⅱ Pause bloc"):b!=null&&b.isPaused()?"▶ Reprendre":"Ⅱ Pause");
         File f=b==null?null:b.getGcodeFile(),processed=b==null?null:b.getProcessedGcodeFile();
-        if(!fileLoading&&(previewDirty||!Objects.equals(processed,previewFile))){previewDirty=false;previewFile=processed;toolpath.load(processed);}
+        if(!liveDisplay&&!fileLoading&&(previewDirty||!Objects.equals(processed,previewFile))){previewDirty=false;previewFile=processed;toolpath.load(processed);}
         file.setText(f==null?"Aucun programme NC":f.getName());file.setToolTipText(f==null?null:f.getAbsolutePath());
         int n=c==null?0:Math.max(0,c.getNumRows()),done=c==null?0:Math.max(0,Math.min(n,c.getNumCompletedRows()));
         boolean finalIdle="finished".equals(outcome)&&connected&&st==ControllerState.IDLE&&!running;int p=PcbProgress.percent(done,n,finalIdle);
         progress.setValue(f==null?0:p);percent.setText(f==null?"—":p+" %");detail.setText(f==null?"Aucun NC":done+" / "+n+" acquittées"+("cancelled".equals(outcome)?" · interrompu":finalIdle?" · terminé":""));
         elapsed.setText("Écoulé "+(c==null?"—":duration(c.getDuration())));remaining.setText("Restant "+(running&&c!=null?duration(c.getRemainingDuration()):"—"));
+        if(liveDisplay){
+            file.setText(liveName);int pLive=liveTotal==0?0:Math.min(99,100*liveDone/liveTotal);
+            if(liveSuccess)pLive=100;progress.setValue(pLive);percent.setText(pLive+" %");detail.setText(liveTotal==0?(liveActive?"Opération en cours":liveSuccess?"Opération terminée":"Opération refusée / interrompue"):liveDone+" / "+liveTotal+(liveActive?" · en cours":liveSuccess?" · terminé":" · interrompu / refusé"));
+            elapsed.setText("Écoulé "+duration(Math.max(0,System.currentTimeMillis()-liveStarted)));
+            remaining.setText("Restant "+(liveActive&&liveDone>0&&liveTotal>liveDone?duration((System.currentTimeMillis()-liveStarted)*(liveTotal-liveDone)/liveDone):"—"));
+        }
         String msg;StringBuilder pending=new StringBuilder();for(int i=0;i<200&&(msg=logs.poll())!=null;i++){pending.append(msg);if(!msg.endsWith("\n"))pending.append('\n');}
         if(pending.length()>0){journal.append(pending.toString());if(journal.getDocument().getLength()>10000)try{journal.getDocument().remove(0,journal.getDocument().getLength()-8000);}catch(Exception ignored){}journal.setCaretPosition(journal.getDocument().getLength());}
     }
-    private void selectProfile(boolean selected){if(busy||held!=null||backend!=null&&backend.isSendingFile())return;laserSelected=selected;
+    private void selectProfile(boolean selected){if(busy||held!=null||backend!=null&&backend.isSendingFile())return;laserSelected=selected;if(selected){workshop.invalidate();liveDisplay=false;previewDirty=true;}
         cnc.setBackground(selected?PcbUi.BUTTON:PcbUi.ACTIVE);laser.setBackground(selected?PcbUi.ACTIVE:PcbUi.BUTTON);cnc.repaint();laser.repaint();((CardLayout)rightCards.getLayout()).show(rightCards,selected?"laser":"cnc");
         if(selected)selectMap(false);refresh();}
     private void selectMap(boolean selected){if(selected&&laserSelected)return;((CardLayout)canvasCards.getLayout()).show(canvasCards,selected?"map":"path");pathTab.setBackground(selected?PcbUi.BUTTON:PcbUi.ACTIVE);mapTab.setBackground(selected?PcbUi.ACTIVE:PcbUi.BUTTON);pathTab.repaint();mapTab.repaint();}
@@ -243,14 +276,17 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         if(b.getControllerState()!=ControllerState.DISCONNECTED)return;String requested=port.getText().trim();if(requested.isEmpty()){error("Choisir le port série.");return;}
         String firmware=b.getSettings().getFirmwareVersion();String baud=b.getSettings().getPortRate();if(firmware==null||!firmware.toLowerCase(Locale.ROOT).startsWith("grbl")){error("Sélectionner le firmware GRBL dans la barre UGS.");return;}
         try{int rate=Integer.parseInt(baud);perform(()->{b.getSettings().setPort(requested);b.connect(firmware,requested,rate);});}catch(Exception e){error("Débit série UGS invalide.");}}
-    private void zero(PartialPosition p){if(canManual())perform(()->{if(!idle())throw new IllegalStateException("Machine non Idle.");backend.setWorkPosition(p);});}
-    private void launch(){if(!canLaunch())return;boolean selected=laserSelected;
+    private void zero(PartialPosition p){if(canManual()){
+        if(!laserSelected){if(JOptionPane.showConfirmDialog(this,"Modifier le zéro invalide la référence de la carte. Continuer ?","Zéro",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+            workshop.xyChanged();}
+        perform(()->{if(!idle())throw new IllegalStateException("Machine non Idle.");backend.setWorkPosition(p);});}}
+    private void launch(){if(!canLaunch()||liveDisplay)return;liveDisplay=false;previewDirty=true;if(!laserSelected)workshop.invalidateReference();boolean selected=laserSelected;
         String m=selected?"Vérifier foyer, capot, ventilation et puissance S du NC. Mode $32=1.":"Vérifier G54, outil, brides et NC. La carte doit être revalidée. Ce bouton envoie le fichier UGS, pas une compensation automatique.";
         if(JOptionPane.showConfirmDialog(this,m,"Lancer le programme",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         perform(()->{if(!idle()||!backend.canSend()||!laserMode().equals(selected?"1":"0"))throw new IllegalStateException("Profil machine ou état modifié.");backend.send();});
     }
     private void stopProgram(BackendAPI b){if(stopPending)return;stopPending=true;refresh();new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{if(b.isConnected()&&b.canCancel())b.cancel();return null;}protected void done(){stopPending=false;try{get();}catch(Exception e){error(e.getMessage());}refresh();}}.execute();}
-    private void openNc(){var b=backend;if(b==null||busy||stopPending||held!=null||b.isSendingFile()||b.isConnected()&&!idle())return;JFileChooser c=new JFileChooser();if(c.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){File f=c.getSelectedFile();perform(()->{if(b.isSendingFile()||b.isConnected()&&!idle())throw new IllegalStateException("Machine occupée.");b.setGcodeFile(f);});}}
+    private void openNc(){var b=backend;if(b==null||busy||stopPending||held!=null||b.isSendingFile()||b.isConnected()&&!idle())return;JFileChooser c=new JFileChooser();if(c.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){File f=c.getSelectedFile();liveDisplay=false;previewDirty=true;perform(()->{if(b.isSendingFile()||b.isConnected()&&!idle())throw new IllegalStateException("Machine occupée.");b.setGcodeFile(f);});}}
     private void importDesign(){var b=backend;if(b==null||busy||stopPending||held!=null||b.isSendingFile()||b.isConnected()&&!idle())return;Action a=Actions.forID("File","NVPcbImportAction");if(a==null)error("Module Designer indisponible.");else a.actionPerformed(new ActionEvent(this,0,"import"));}
     private void openProbe(){if(canManual()&&!laserSelected)openNativeWindow("com.willwinder.ugs.platform.probe.ProbeTopComponent.renamed");}
     private void openScan(){if(canManual()&&!laserSelected)openNativeWindow("com.willwinder.ugs.platform.surfacescanner.AutoLevelerTopComponent");}
@@ -262,6 +298,21 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     private static String position(Position p,Axis a){if(p==null)return "—";double v=p.getPositionIn(Units.MM).get(a);return Double.isFinite(v)?String.format(Locale.ROOT,"%.3f",v):"—";}
     private static String duration(long ms){if(ms<0)return "—";long s=ms/1000;return String.format(Locale.ROOT,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
     private void error(String msg){JOptionPane.showMessageDialog(this,msg==null?"Erreur UGS":msg,"NVPcb",JOptionPane.ERROR_MESSAGE);}
+    private void performLive(String name,boolean machining,PcbWorkshopPanel.Job job){
+        var b=backend;if(b==null||busy||stopPending||held!=null||!b.isConnected()||b.isSendingFile()||laserSelected)return;
+        if(b.getControllerState()!=ControllerState.IDLE&&!(name.equals("Homing")&&b.getControllerState()==ControllerState.ALARM)){error("Machine non Idle");return;}
+        liveActive=true;liveMachining=machining;liveDisplay=true;liveSuccess=false;liveName=name;liveDone=liveTotal=0;liveStarted=System.currentTimeMillis();liveStop.set(false);livePause.set(false);busy=true;refresh();
+        new SwingWorker<Void,Void>(){
+            protected Void doInBackground()throws Exception{
+                try(var m=new PcbUgsMachine(b,liveStop,PcbDashboard.this::liveLog)){
+                    try{job.execute(m);}
+                    catch(PcbLiveController.AccuracyException ex){throw ex;}
+                    catch(Exception ex){liveLog("ERREUR : "+ex.getMessage());if(m.didSend()||liveStop.get()){workshop.invalidate();m.abort();liveLog("Arrêt logiciel / homing requis. Vérifier physiquement la machine.");}throw ex;}
+                }return null;
+            }
+            protected void done(){busy=false;liveActive=false;livePause.set(false);try{get();liveSuccess=true;}catch(Exception e){Throwable cause=e instanceof ExecutionException&&e.getCause()!=null?e.getCause():e;error(cause.getMessage());}refresh();}
+        }.execute();
+    }
     @FunctionalInterface interface Operation{void run()throws Exception;}
     private void perform(Operation op){if(busy||stopPending)return;busy=true;refresh();new SwingWorker<Void,Void>(){
         protected Void doInBackground()throws Exception{op.run();return null;}

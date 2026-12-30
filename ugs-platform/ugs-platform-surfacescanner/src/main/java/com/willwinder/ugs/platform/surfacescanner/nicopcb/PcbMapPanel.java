@@ -9,6 +9,8 @@ import java.util.Locale;
 /** Lightweight 2D view of a saved grid. Small thumbnail and full-size view share data. */
 final class PcbMapPanel extends JPanel {
     private PcbSession session;
+    private String validationText="Carte sauvegardée — à revalider";
+    void setValidationText(String text){validationText=text;repaint();}
     private BufferedImage heatmap;
     private final boolean mini;
     PcbMapPanel(){this(false);}
@@ -25,7 +27,7 @@ final class PcbMapPanel extends JPanel {
             if(session==null){if(!mini)g.drawString("Aucune mesure chargée",12,24);return;}
             PcbHeightMap m=session.map();double lo=m.minHeight(),hi=m.maxHeight();
             int left=mini?2:43,top=mini?2:36,w=Math.max(1,getWidth()-(mini?4:97)),h=Math.max(1,getHeight()-(mini?4:83));
-            if(!mini)g.drawString(session.simulated()?"SIMULATION — interdit machine":"Carte sauvegardée — à revalider",10,17);
+            if(!mini)g.drawString(session.simulated()?"SIMULATION — interdit machine":validationText,10,17);
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);g.drawImage(heatmap,left,top,w,h,null);
             g.setColor(PcbUi.BORDER.brighter());g.drawRect(left,top,w,h);
             g.setColor(PcbUi.FIELD);

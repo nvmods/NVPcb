@@ -96,6 +96,11 @@ final class PcbPreparationPanel extends JPanel {
         isolation.setBackground(mode<0?PcbUi.ACTIVE:PcbUi.BUTTON);drilling.setBackground(mode==0?PcbUi.ACTIVE:PcbUi.BUTTON);outline.setBackground(mode==1?PcbUi.ACTIVE:PcbUi.BUTTON);
         isolation.repaint();drilling.repaint();outline.repaint();
     }
+    void setWorkshopSource(PcbIsolationProgram p,PcbSession s){
+        program=p;session=s;if(p!=null){programLabel.setText(p.contours()+" contours · NC original");target.setValue(p.depth());}
+        if(s!=null){previous.setValue(s.lastDepth());mapLabel.setText(s.simulated()?"SIMULATION":"À revalider");updateMapViews();}
+        refresh();
+    }
     PcbMapPanel mapView(){return mapPanel;}
     void setInputEnabled(boolean fileActions,boolean scanAction){imp.setEnabled(fileActions);open.setEnabled(fileActions);scan.setEnabled(scanAction);}
     void setMachineBusy(boolean active){if(machineBusy!=active){machineBusy=active;refresh();}}

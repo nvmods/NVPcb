@@ -12,7 +12,8 @@ public final class PcbSession {
     private final double[] offset, travel;
     private final boolean simulated;
     private final String programDigest;
-    private final double lastDepth;
+    private final double lastDepth, top, bottom, referenceFinal;
+    private final double[] referenceSamples;
     private final PcbEdgeMap edgeMap;
 
     public PcbSession(PcbHeightMap map, double[] offset, double[] travel,
@@ -41,6 +42,7 @@ public final class PcbSession {
         this.simulated = simulated;
         this.programDigest = programDigest;
         this.lastDepth = lastDepth;
+        this.top=top;this.bottom=bottom;this.referenceSamples=referenceSamples.clone();this.referenceFinal=referenceFinal;
         for (double x : map.xCoordinates()) for (double y : map.yCoordinates())
             checkWork(x,y,map.height(x,y));
         this.edgeMap=perimeter.isEmpty()?null:new PcbEdgeMap(perimeter,this);
@@ -74,5 +76,12 @@ public final class PcbSession {
     public boolean simulated() { return simulated; }
     public double lastDepth() { return lastDepth; }
     PcbEdgeMap edgeMap(){return edgeMap;}
+    double top(){return top;} double bottom(){return bottom;}
+    double[] referenceSamples(){return referenceSamples.clone();} double referenceFinal(){return referenceFinal;}
+    String programDigest(){return programDigest;}
+    List<PcbHeightMap.Point> perimeter(){return edgeMap==null?List.of():edgeMap.nodes();}
+    PcbSession with(double[] off,double depth,List<PcbHeightMap.Point> edge){
+        return new PcbSession(map,off,travel,top,bottom,simulated,programDigest,referenceSamples,referenceFinal,depth,edge);
+    }
     public boolean hasProgramDigest() { return programDigest!=null; }
 }
