@@ -42,7 +42,7 @@ final class PcbUgsMachine implements PcbLiveMachine,ControllerListener {
     @Override public Status status()throws Exception{
         checkpoint();long start=seq,deadline=System.nanoTime()+5_000_000_000L;
         while(seq==start){checkpoint();if(System.nanoTime()>deadline)throw new IllegalStateException("GRBL : aucun nouveau rapport de position");Thread.sleep(15);}
-        return snapshot(latest);
+        checkpoint();return snapshot(latest);
     }
     static double[] xyz(Position p){
         if(p==null)throw new IllegalStateException("Position GRBL absente");p=p.getPositionIn(UnitUtils.Units.MM);
@@ -66,7 +66,7 @@ final class PcbUgsMachine implements PcbLiveMachine,ControllerListener {
         checkpoint();expected=controller.createCommand(text);completed=null;hit=null;probing=probe||text.startsWith("G0 Z")&&latest!=null&&latest.getEnabledPins()!=null&&latest.getEnabledPins().probe();drillingZ=drill;transientSince=0;active=true;
         log.accept("> "+text);
         try{
-            sent=true;controller.sendCommandImmediately(expected);
+            if(!text.equals("G21 G90 G17 G94 G54")&&!text.equals("M5"))sent=true;controller.sendCommandImmediately(expected);
             long deadline=System.nanoTime()+(long)(seconds*1e9);
             while(completed==null){checkpoint();if(System.nanoTime()>deadline)throw new IllegalStateException("Délai acquittement : "+text);Thread.sleep(15);}
             checkpoint();if(!completed.isOk()||completed.isError())throw new IllegalStateException("GRBL : "+completed.getResponse());

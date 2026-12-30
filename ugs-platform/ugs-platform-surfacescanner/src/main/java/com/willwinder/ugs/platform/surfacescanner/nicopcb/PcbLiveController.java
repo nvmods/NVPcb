@@ -212,6 +212,7 @@ final class PcbLiveController {
         double tolerance=finish==null?TOL:FINISH_TOL,lo=Double.MAX_VALUE,hi=-Double.MAX_VALUE;int n=0;double[] off=g.offset();
         var refs=references();
         for(var q:refs){for(double z:new double[]{q.z()+.5,q.z()-.08,g.top()})check(add(point(q.x(),q.y(),z),off));}
+        var current=m.status();move(m,point(current.machine()[0],current.machine()[1],Math.max(current.machine()[2],off[2]+g.top())),off,"Z",false);
         for(var q:refs){double a=measure(m,q.x(),q.y(),q.z()+.5,q.z()-.08,off,10),b=measure(m,q.x(),q.y(),q.z()+.5,q.z()-.08,off,10);
             // Raise above the whole PCB before XY travel / precision rejection.
             move(m,add(point(q.x(),q.y(),g.top()),off),off,"Z",false);

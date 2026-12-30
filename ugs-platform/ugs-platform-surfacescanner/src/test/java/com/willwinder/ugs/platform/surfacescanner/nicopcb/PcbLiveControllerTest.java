@@ -62,6 +62,15 @@ public class PcbLiveControllerTest {
         c.load(PcbWorkshopState.read(file));c.recover(false);c.recheck(m,true);
         c.run(m,List.of(),false,false,()->false);
         var completed=PcbWorkshopState.read(file);assertFalse(completed.pending());assertTrue(completed.completed.contains(d.digest()));
+        String outline=HEAD+"G0 X-2 Y-2\nG1 Z-0.15 F10\nG1 X22 Y-2 F60\nG1 X22 Y22 F60\nG1 X-2 Y22 F60\nG1 X-2 Y-2 F60\nG0 Z2\nM5\n";
+        c.finish(PcbFinishingProgram.parse(outline,PcbFinishingProgram.Mode.OUTLINE_SKIN));
+        c.positionTool(m);m.toolShift=-8;c.referenceTool(m,10,70);c.edges(m);
+        assertNotNull(PcbWorkshopState.read(file).grid.edgeMap());
+        c.run(m,List.of(),true,false,()->false);
+        c.run(m,List.of(),false,false,()->false);
+        assertTrue(PcbWorkshopState.read(file).outlineDone);
+        assertThrows(IllegalArgumentException.class,()->c.run(m,List.of(),false,false,()->false));
+
     }
     @Test public void searchMarginClampedAndNoUnsafeDepth(){
         assertEquals(-29.8,PcbLiveController.searchFloor(-25,10,30),1e-8);

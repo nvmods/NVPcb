@@ -25,7 +25,7 @@ import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 
-/** R06 operator workspace. All machine I/O goes through the existing UGS backend. */
+/** R07 operator workspace. All machine I/O goes through the existing UGS backend. */
 final class PcbDashboard extends JPanel implements UGSEventListener {
     private final JLabel state=PcbUi.muted("Déconnecté"), file=PcbUi.title("Aucun programme NC"),
         percent=PcbUi.label("—",28,PcbUi.CYAN,true), detail=PcbUi.muted("En attente d’un programme"),
@@ -204,7 +204,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
         backend=null;counter=null;jogService=null;previewFile=null;previewDirty=true;streamKnown=false;fileLoading=false;outcome="";toolpath.load(null);logs.clear();
     }
     @Override public void UGSEvent(UGSEvent event){
-        long current=eventGeneration;
+        long current=eventGeneration;boolean workshopEvent=liveActive||busy;
         SwingUtilities.invokeLater(()->{if(current!=eventGeneration||backend==null)return;
             if(event instanceof FileStateEvent f&&(f.getFileState()==FileState.OPENING_FILE||f.getFileState()==FileState.FILE_LOADED||f.getFileState()==FileState.FILE_UNLOADED)){
                 outcome="";streamKnown=false;previewDirty=true;fileLoading=f.getFileState()==FileState.OPENING_FILE;toolpath.clearAcknowledged();
@@ -216,6 +216,10 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
                 case STREAM_COMPLETE -> {outcome="finished";streamKnown=false;}
                 default -> { }
             }}
+            if(!workshopEvent&&event instanceof CommandEvent e&&e.getCommandEventType()==CommandEventType.COMMAND_COMPLETE&&e.getCommand().isOk()){
+                String command=e.getCommand().getCommandString().toUpperCase(Locale.ROOT);
+                if(command.matches(".*(?:G9[2]|G43|G49|G5[4-9]|G10).*")||command.startsWith("$H"))workshop.invalidate();
+            }
             if(event instanceof CommandEvent e&&streamKnown&&e.getCommandEventType()==CommandEventType.COMMAND_COMPLETE&&e.getCommand().isOk()&&!e.getCommand().isImmediate())toolpath.acknowledge(e.getCommand().getCommandNumber());
         });
     }
