@@ -11,7 +11,7 @@ public final class PcbFinishingProgram {
     private static final double EPS=1e-6;
     private static final Pattern WORD=Pattern.compile("([A-Z])([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))");
     private static final Set<String> HEADER=Set.of("21","90","17","94","54");
-    public enum Mode { DRILL, OUTLINE_SKIN }
+    public enum Mode { DRILL, OUTLINE_SKIN, OUTLINE_NORMAL_SKIN, OUTLINE_THROUGH }
     private enum Kind { RETRACT, RAPID, PLUNGE, CUT, SPINDLE, STOP, DWELL }
     private record Route(double x,double y,double depth){}
     private record Line(Kind kind,double x,double y,double z,double feed){}
@@ -22,8 +22,9 @@ public final class PcbFinishingProgram {
     private final Mode mode;
     private final int operations;
     private final double maxDepth;
-    private PcbFinishingProgram(List<Line> lines,Mode mode,int operations,double maxDepth){
-        this.lines=List.copyOf(lines);this.mode=mode;this.operations=operations;this.maxDepth=maxDepth;
+    private final String digest;
+    private PcbFinishingProgram(List<Line> lines,Mode mode,int operations,double maxDepth,String digest){
+        this.lines=List.copyOf(lines);this.mode=mode;this.operations=operations;this.maxDepth=maxDepth;this.digest=digest;
     }
     public static PcbFinishingProgram read(Path path,Mode mode) throws IOException{
         need(Files.size(path)<=2_000_000,"NC too large");return parse(Files.readString(path),mode);
@@ -60,7 +61,7 @@ public final class PcbFinishingProgram {
                     case "G0" -> {
                         if(keys.equals(Set.of("Z"))){
                             double r=args.get("Z");need(r>=.5&&r<=10,"Invalid clearance");
-                            if(inContour&&mode==Mode.OUTLINE_SKIN){
+                            if(inContour&&mode!=Mode.DRILL){
                                 need(hasCut&&Math.hypot(x-sx,y-sy)<EPS,"Outline must close each pass");
                                 if(!priorRoute.isEmpty())need(route.size()==priorRoute.size(),"Outline route changed");
                                 priorRoute=List.copyOf(route);previousPass=passDepth;inContour=false;
@@ -70,7 +71,7 @@ public final class PcbFinishingProgram {
                             need(keys.equals(Set.of("X","Y"))&&clear&&spindle,"Rapid XY below clearance");
                             if(mode==Mode.DRILL&&Double.isFinite(x))need(priorHoleDepth>0,"Empty hole");
                             x=args.get("X");y=args.get("Y");sx=x;sy=y;priorHoleDepth=0;hasCut=false;feed=Double.NaN;n++;
-                            inContour=mode==Mode.OUTLINE_SKIN;
+                            inContour=mode!=Mode.DRILL;
                             if(inContour){
                                 route=new ArrayList<>();
                                 if(!priorRoute.isEmpty())need(Math.hypot(x-priorRoute.get(0).x(),y-priorRoute.get(0).y())<EPS,"Outline start changed");
@@ -83,24 +84,24 @@ public final class PcbFinishingProgram {
                         need(spindle&&Double.isFinite(x)&&Double.isFinite(y),"Cut without positioned spindle");
                         if(keys.equals(Set.of("Z","F"))){
                             double d=-args.get("Z"),f=args.get("F");
-                            need(d>0&&d<=(mode==Mode.DRILL?1.8:1.4)+EPS&&f>0&&f<=80,"Finishing depth or feed outside profile");
+                            need(d>0&&d<=((mode==Mode.OUTLINE_SKIN||mode==Mode.OUTLINE_NORMAL_SKIN)?1.4:1.8)+EPS&&f>0&&f<=80,"Finishing depth or feed outside profile");
                             if(mode==Mode.DRILL){
                                 need(clear&&d>priorHoleDepth+EPS&&d-priorHoleDepth<=.6+EPS,"Drill peck must increase by at most 0.6 mm and retract");
                                 priorHoleDepth=d;
                             }else{
                                 need(inContour,"No outline start");
-                                if(clear){need(d>previousPass+EPS&&d-previousPass<=.15+EPS,"Use gentle contour passes <= 0.15 mm");passDepth=d;}
+                                if(clear){need(d>previousPass+EPS&&d-previousPass<=(mode==Mode.OUTLINE_SKIN?.15:.30)+EPS,"Contour step exceeds 0.30 mm");passDepth=d;}
                                 else need(d<=passDepth+EPS,"Tab may not deepen the current pass");
                             }
                             clear=false;z=-d;maxDepth=Math.max(maxDepth,d);lines.add(new Line(Kind.PLUNGE,x,y,z,Math.min(f,mode==Mode.DRILL?25:10)));
                         }else{
-                            need(mode==Mode.OUTLINE_SKIN&&inContour&&!clear&&z<0&&(keys.equals(Set.of("X","Y"))||keys.equals(Set.of("X","Y","F"))),"XY cutting not allowed in drilling or at clearance");
+                            need(mode!=Mode.DRILL&&inContour&&!clear&&z<0&&(keys.equals(Set.of("X","Y"))||keys.equals(Set.of("X","Y","F"))),"XY cutting not allowed in drilling or at clearance");
                             if(keys.contains("F"))feed=args.get("F");need(feed>0&&feed<=200,"Invalid contour XY feed");
                             x=args.get("X");y=args.get("Y");hasCut=true;
                             if(!priorRoute.isEmpty()){
                                 need(route.size()<priorRoute.size(),"Outline route changed");
                                 Route prior=priorRoute.get(route.size());
-                                need(Math.hypot(x-prior.x(),y-prior.y())<EPS&&-z-prior.depth()<=.15+EPS,"Outline segment changed or step > 0.15 mm");
+                                need(Math.hypot(x-prior.x(),y-prior.y())<EPS&&-z-prior.depth()<=(mode==Mode.OUTLINE_SKIN?.15:.30)+EPS,"Outline segment changed or step > 0.30 mm");
                             }
                             route.add(new Route(x,y,-z));lines.add(new Line(Kind.CUT,x,y,z,Math.min(feed,60)));
                         }
@@ -111,12 +112,30 @@ public final class PcbFinishingProgram {
             }catch(RuntimeException e){throw new IllegalArgumentException("NC line "+row+": "+e.getMessage(),e);}
         }
         need(started&&ended&&clear&&n>0&&maxDepth>0&&(!inContour)&&(mode!=Mode.DRILL||priorHoleDepth>0),"Incomplete finishing file");
-        return new PcbFinishingProgram(lines,mode,n,maxDepth);
+        return new PcbFinishingProgram(lines,mode,n,maxDepth,sha(source));
     }
+    String digest(){return digest;} Mode mode(){return mode;} double maximumDepth(){return maxDepth;}
+    List<PcbHeightMap.Point> sites(){return lines.stream().filter(l->l.kind()==Kind.RAPID).map(l->new PcbHeightMap.Point(l.x(),l.y(),0)).distinct().toList();}
+    List<PcbHeightMap.Point> edgeSites(){
+        need(mode!=Mode.DRILL,"Sélectionner un contour");
+        var nodes=lines.stream().filter(l->l.kind()==Kind.RAPID||l.kind()==Kind.CUT).toList();
+        double x0=nodes.stream().mapToDouble(Line::x).min().orElseThrow(),x1=nodes.stream().mapToDouble(Line::x).max().orElseThrow(),y0=nodes.stream().mapToDouble(Line::y).min().orElseThrow(),y1=nodes.stream().mapToDouble(Line::y).max().orElseThrow();
+        need(x1>x0&&y1>y0,"Contour non rectangulaire");
+        for(var l:nodes)need(Math.abs(l.x()-x0)<EPS||Math.abs(l.x()-x1)<EPS||Math.abs(l.y()-y0)<EPS||Math.abs(l.y()-y1)<EPS,"Complément réservé au contour rectangulaire");
+        int nx=Math.max(1,(int)Math.ceil((x1-x0)/13)),ny=Math.max(1,(int)Math.ceil((y1-y0)/14));
+        need(2*(nx+ny)<=100,"Contour trop grand");
+        List<PcbHeightMap.Point> pts=new ArrayList<>();
+        for(int i=0;i<nx;i++)pts.add(new PcbHeightMap.Point(x0+(x1-x0)*i/nx,y0,0));
+        for(int i=0;i<ny;i++)pts.add(new PcbHeightMap.Point(x1,y0+(y1-y0)*i/ny,0));
+        for(int i=0;i<nx;i++)pts.add(new PcbHeightMap.Point(x1-(x1-x0)*i/nx,y1,0));
+        for(int i=0;i<ny;i++)pts.add(new PcbHeightMap.Point(x0,y1-(y1-y0)*i/ny,0));
+        return pts;
+    }
+    private static String sha(String source){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     public Compiled compile(PcbSession session,boolean dry){
         PcbHeightMap map=session.map();PcbEdgeMap edge=session.edgeMap();
         boolean outside=lines.stream().filter(l->l.kind()==Kind.RAPID||l.kind()==Kind.CUT).anyMatch(l->l.x()<map.minX()-EPS||l.x()>map.maxX()+EPS||l.y()<map.minY()-EPS||l.y()>map.maxY()+EPS);
-        need(!outside||mode==Mode.OUTLINE_SKIN&&edge!=null,"Finishing outside measured map; contour supplement required");
+        need(!outside||mode!=Mode.DRILL&&edge!=null,"Finishing outside measured map; contour supplement required");
         Surface h=outside?edge::height:map::height;
         double safe=Math.ceil(Math.max(2,Math.max(map.maxHeight(),outside?edge.maxZ:map.maxHeight())+2)*10000)/10000;
         List<String> result=new ArrayList<>(List.of("G21 G90 G17 G94","G54","M5"));

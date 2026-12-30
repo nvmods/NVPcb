@@ -7,7 +7,7 @@ import org.openide.awt.ActionID;
 import org.openide.awt.ActionReference;
 import org.openide.windows.TopComponent;
 
-/** A dedicated UGS dockable window. R06 full operator workspace. */
+/** A dedicated UGS dockable window. R07 full operator workspace. */
 @TopComponent.Description(preferredID="NVPcbTopComponent")
 @TopComponent.Registration(mode=Mode.EDITOR_PRIMARY,openAtStartup=true)
 @ActionID(category="Window",id="com.willwinder.ugs.platform.surfacescanner.nicopcb.NVPcbTopComponent")
@@ -17,7 +17,7 @@ public final class NVPcbTopComponent extends TopComponent {
     private final PcbDashboard dashboard = new PcbDashboard();
     public NVPcbTopComponent() {
         setName("NVPcb – PCB");
-        setToolTipText("NVPcb R06 : tableau de bord et préparation PCB");
+        setToolTipText("NVPcb R07 : tableau de bord et préparation PCB");
         setLayout(new java.awt.BorderLayout());
         add(dashboard,java.awt.BorderLayout.CENTER);
     }

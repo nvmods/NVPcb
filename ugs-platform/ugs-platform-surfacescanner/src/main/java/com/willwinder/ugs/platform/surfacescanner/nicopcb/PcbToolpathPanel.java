@@ -61,6 +61,24 @@ final class PcbToolpathPanel extends JPanel {
             protected void done(){if(id!=loadId||isCancelled())return;try{geometry=get();message="";}catch(Exception e){Throwable cause=e.getCause()==null?e:e.getCause();message="Aperçu indisponible : "+cause.getMessage();}invalidateImage();}
         };loader.execute();
     }
+    /** Already compensated linear NC, without reapplying UGS's native autolevel. */
+    void loadWorkshop(List<String> commands){
+        ++loadId;if(loader!=null)loader.cancel(true);acknowledged.clear();
+        List<Segment> segs=new ArrayList<>();Set<Integer> lines=new HashSet<>();
+        double x=Double.NaN,y=Double.NaN,loX=Double.POSITIVE_INFINITY,loY=loX,hiX=Double.NEGATIVE_INFINITY,hiY=hiX;int n=0;
+        var pattern=java.util.regex.Pattern.compile("([XY])(-?[0-9]+(?:\\.[0-9]+)?)");
+        for(String c:commands){if(c.equals("G21 G90 G17 G94")||c.equals("G54"))continue;n++;
+            if(!c.startsWith("G0 ")&&!c.startsWith("G1 "))continue;double xx=x,yy=y;var m=pattern.matcher(c);
+            while(m.find()){if(m.group(1).equals("X"))xx=Double.parseDouble(m.group(2));else yy=Double.parseDouble(m.group(2));}
+            if(!Double.isFinite(xx)||!Double.isFinite(yy))continue;
+            if(!Double.isFinite(x)){x=xx;y=yy;}
+            segs.add(new Segment(x,y,xx,yy,c.startsWith("G0 "),n));lines.add(n);
+            loX=Math.min(loX,Math.min(x,xx));loY=Math.min(loY,Math.min(y,yy));hiX=Math.max(hiX,Math.max(x,xx));hiY=Math.max(hiY,Math.max(y,yy));x=xx;y=yy;
+            if(segs.size()>300000){geometry=null;message="Parcours trop complexe";invalidateImage();return;}
+        }
+        geometry=segs.isEmpty()?null:new Geometry(List.copyOf(segs),Set.copyOf(lines),loX,loY,hiX,hiY);
+        message="Parcours compensé prêt";invalidateImage();
+    }
     void acknowledge(int line){if(acknowledged.size()<150000&&acknowledged.add(line))revision++;}
     void clearAcknowledged(){acknowledged.clear();invalidateImage();}
     void setRapid(boolean b){rapid=b;invalidateImage();}

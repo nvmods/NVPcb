@@ -148,5 +148,15 @@ public final class PcbIsolationProgram {
     private static String sha256(String s){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
     private static void need(boolean valid,String message){if(!valid)throw new IllegalArgumentException(message);}
     public double minX(){return minX;}public double maxX(){return maxX;}public double minY(){return minY;}public double maxY(){return maxY;}
+    /** Protect reference nodes from all source engraving segments. */
+    double distanceSquared(double x,double y){
+        double best=Double.POSITIVE_INFINITY,px=0,py=0;boolean cutting=false;
+        for(Line l:lines){
+            if(l.kind()==Kind.PLUNGE){px=l.x();py=l.y();cutting=true;best=Math.min(best,Math.pow(x-px,2)+Math.pow(y-py,2));}
+            else if(l.kind()==Kind.CUT&&cutting){double dx=l.x()-px,dy=l.y()-py,n=dx*dx+dy*dy;
+                double t=n==0?0:Math.max(0,Math.min(1,((x-px)*dx+(y-py)*dy)/n));best=Math.min(best,Math.pow(x-px-t*dx,2)+Math.pow(y-py-t*dy,2));px=l.x();py=l.y();}
+            else if(l.kind()==Kind.RETRACT)cutting=false;
+        }return best;
+    }
     public double depth(){return depth;}public int contours(){return contours;}public String digest(){return digest;}
 }

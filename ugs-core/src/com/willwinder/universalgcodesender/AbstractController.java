@@ -202,6 +202,22 @@ public abstract class AbstractController implements ICommunicatorListener, ICont
         setWorkPosition(PartialPosition.from(axis, 0.0, getCurrentGcodeState().getUnits()));
     }
 
+    // A single owner for multi-command workshop routines. Status polling and
+    // real-time emergency/cancel/reset remain independent of this reservation.
+    private Thread exclusiveOwner;
+
+    public synchronized void reserveWorkshop() throws ControllerException {
+        if (exclusiveOwner != null || !isCommOpen() || isStreaming() || comm.areActiveCommands()
+                || getActiveCommand().isPresent()) {
+            throw new ControllerException("Controller unavailable for exclusive workshop operation.");
+        }
+        exclusiveOwner = Thread.currentThread();
+    }
+
+    public synchronized void releaseWorkshop() {
+        if (exclusiveOwner == Thread.currentThread()) exclusiveOwner = null;
+    }
+
     @Override
     public void setWorkPosition(PartialPosition axisPosition) throws Exception {
         throw new Exception(Localization.getString("controller.exception.setworkpos"));
@@ -446,7 +462,10 @@ public abstract class AbstractController implements ICommunicatorListener, ICont
      * Note: this is the only place where a string is sent to the comm.
      */
     @Override
-    public void sendCommandImmediately(GcodeCommand command) throws ControllerException {
+    public synchronized void sendCommandImmediately(GcodeCommand command) throws ControllerException {
+        if (exclusiveOwner != null && exclusiveOwner != Thread.currentThread()) {
+            throw new ControllerException("NVPcb: an exclusive workshop operation is running.");
+        }
         isReadyToSendCommandsEvent();
 
         if (!isCommOpen()) {
@@ -504,8 +523,10 @@ public abstract class AbstractController implements ICommunicatorListener, ICont
      * @throws java.lang.Exception
      */
     @Override
-    public void beginStreaming() throws Exception {
-
+    public synchronized void beginStreaming() throws Exception {
+        if (exclusiveOwner != null && exclusiveOwner != Thread.currentThread()) {
+            throw new ControllerException("NVPcb: an exclusive workshop operation is running.");
+        }
         this.isReadyToStreamFile();
 
         // Throw if there's nothing queued.
@@ -881,3 +902,4 @@ public abstract class AbstractController implements ICommunicatorListener, ICont
         }
     }
 }
+
