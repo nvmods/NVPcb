@@ -133,6 +133,25 @@ final class PcbLiveController {
         double[] start=point(x+off[0],y+off[1],top+off[2]);
         move(m,start,off,"Z",false);return probe(m,start,floor+off[2],off,feed,false,0)-off[2];
     }
+    void simulate(int nx,int ny){
+        requireProgram();double[] xs=axis(program.minX(),program.maxX(),nx),ys=axis(program.minY(),program.maxY(),ny);
+        double[][] z=new double[ny][nx];for(int j=0;j<ny;j++)for(int i=0;i<nx;i++)z[j][i]=-.05+.06*i/(nx-1)+.04*j/(ny-1);
+        var g=new PcbSession(new PcbHeightMap(xs,ys,z),point(-285-xs[0],-190-ys[0],-16),point(290,195,30),2,-1,true,program.digest(),new double[]{-.05,-.05,-.05},-.05,0);
+        state=new PcbWorkshopState(g);invalidateReference();log.accept("Simulation hors machine ; non utilisable pour usinage");
+    }
+    void raiseZ(PcbLiveMachine m)throws Exception{
+        var s=ready(m);move(m,point(s.machine()[0],s.machine()[1],-value(config,27)),s.offset(),"Z",false);
+    }
+    void diagnostic(PcbLiveMachine m,boolean spin)throws Exception{
+        var s=ready(m);need(Math.abs(s.machine()[2]+value(config,27))<=.035,"Dégager Z haut avant diagnostic");
+        for(int phase=0;phase<(spin?2:1);phase++){
+            if(phase==1)m.command("M3 S1000",10,false,false);
+            long until=System.nanoTime()+5_000_000_000L;int count=0;Set<String> observed=new TreeSet<>();
+            try{while(System.nanoTime()<until){var st=m.status();need(st.state().equals("IDLE"),"Diagnostic : machine non Idle");observed.add(st.pins().isEmpty()?"aucune":st.pins());count++;}}
+            finally{if(phase==1)m.command("M5",10,false,false);}
+            log.accept("Diagnostic "+(phase==0?"arrêt":"S1000")+" : "+count+" rapports, Pn "+observed);
+        }
+    }
     PcbWorkshopState scan(PcbLiveMachine m,int nx,int ny,double top,double bottom,double feed)throws Exception{
         requireProgram();need(zeroZ&&clips,"Palper Z cuivre et tester clips d'abord");need(top>=1&&top<=5&&bottom>=-2&&bottom<=-.1&&feed>=5&&feed<=20,"Plage maillage invalide");
         var s=ready(m);double[] off=s.offset(),xs=axis(program.minX(),program.maxX(),nx),ys=axis(program.minY(),program.maxY(),ny);
