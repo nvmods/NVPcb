@@ -38,7 +38,7 @@ import java.util.List;
         preferredID = "WelcomePageTopComponent",
         persistenceType = TopComponent.PERSISTENCE_ONLY_OPENED
 )
-@TopComponent.Registration(mode = Mode.EDITOR_PRIMARY, openAtStartup = true)
+@TopComponent.Registration(mode = Mode.EDITOR_PRIMARY, openAtStartup = false)
 @ActionID(category = WelcomePageTopComponent.Category, id = WelcomePageTopComponent.ActionId)
 @ActionReference(path = WelcomePageTopComponent.Path)
 @TopComponent.OpenActionRegistration(

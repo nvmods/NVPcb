@@ -42,7 +42,7 @@ import java.awt.*;
         preferredID = "ugs-platform-plugin-toolboxTopComponent")
 @TopComponent.Registration(
         mode = Mode.LEFT_BOTTOM,
-        openAtStartup = true,
+        openAtStartup = false,
         position = 1000)
 @ActionReference(path = ToolboxTopComponent.WINOW_PATH)
 @ActionID(

@@ -25,7 +25,7 @@ import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 
-/** R07 operator workspace. All machine I/O goes through the existing UGS backend. */
+/** R08 operator workspace. All machine I/O goes through the existing UGS backend. */
 final class PcbDashboard extends JPanel implements UGSEventListener {
     private final JLabel state=PcbUi.muted("Déconnecté"), file=PcbUi.title("Aucun programme NC"),
         percent=PcbUi.label("—",28,PcbUi.CYAN,true), detail=PcbUi.muted("En attente d’un programme"),
@@ -109,7 +109,7 @@ final class PcbDashboard extends JPanel implements UGSEventListener {
     }
     private JPanel buildHeader(){
         JPanel h=PcbUi.card(new BorderLayout(9,0));
-        JPanel logo=PcbUi.panel(new BorderLayout(5,0));JLabel nv=PcbUi.label("NV",15,Color.WHITE,true);nv.setOpaque(true);nv.setBackground(PcbUi.PRIMARY);nv.setHorizontalAlignment(SwingConstants.CENTER);nv.setPreferredSize(new Dimension(32,32));logo.add(nv,BorderLayout.WEST);logo.add(PcbUi.label("NVPcb R07",19,PcbUi.TEXT,true),BorderLayout.CENTER);h.add(logo,BorderLayout.WEST);
+        JPanel logo=PcbUi.panel(new BorderLayout(5,0));JLabel nv=PcbUi.label("NV",15,Color.WHITE,true);nv.setOpaque(true);nv.setBackground(PcbUi.PRIMARY);nv.setHorizontalAlignment(SwingConstants.CENTER);nv.setPreferredSize(new Dimension(32,32));logo.add(nv,BorderLayout.WEST);logo.add(PcbUi.label("NVPcb R08",19,PcbUi.TEXT,true),BorderLayout.CENTER);h.add(logo,BorderLayout.WEST);
         JPanel mode=PcbUi.panel(new FlowLayout(FlowLayout.LEADING,5,0));cnc.setPreferredSize(new Dimension(94,30));laser.setPreferredSize(new Dimension(94,30));mode.add(cnc);mode.add(laser);h.add(mode,BorderLayout.CENTER);
         JPanel link=PcbUi.panel(new FlowLayout(FlowLayout.RIGHT,5,0));PcbUi.input(port);port.setPreferredSize(new Dimension(77,28));port.setToolTipText("Port GRBL configuré dans UGS ; modifiable avant connexion.");
         link.add(state);link.add(port);link.add(connect);h.add(link,BorderLayout.EAST);return h;

@@ -40,7 +40,7 @@ import java.awt.BorderLayout;
 )
 @TopComponent.Registration(
         mode = Mode.OUTPUT,
-        openAtStartup = true
+        openAtStartup = false
 )
 @ActionID(
         category = LocalizingService.CATEGORY_WINDOW,

@@ -45,7 +45,7 @@ import java.util.concurrent.Future;
 @TopComponent.Description(
         preferredID = "MacrosTopComponent"
 )
-@TopComponent.Registration(mode = Mode.LEFT_BOTTOM, openAtStartup = true)
+@TopComponent.Registration(mode = Mode.LEFT_BOTTOM, openAtStartup = false)
 @ActionID(category = LocalizingService.MacrosCategory, id = LocalizingService.MacrosActionId)
 @ActionReference(path = LocalizingService.MacrosWindowPath)
 @TopComponent.OpenActionRegistration(
