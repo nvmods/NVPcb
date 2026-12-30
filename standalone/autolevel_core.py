@@ -56,11 +56,16 @@ class Program:
     digest: str
     filename: str
     contours: int
+    finishes: tuple = ()
 
-def parse_program(path):
+def parse_program(path, discover=True):
     path = Path(path)
     need(path.stat().st_size <= 4_000_000, "NC trop volumineux (4 Mo maximum).")
-    return parse_text(path.read_text(encoding="utf-8-sig"), path.name)
+    program=parse_text(path.read_text(encoding="utf-8-sig"), path.name)
+    if discover:
+        from finishing import discover_finishes
+        program.finishes=discover_finishes(path)
+    return program
 
 def parse_text(text, filename="NC"):
     """Fail closed: recognize only the specific linear isolation dialect."""
@@ -266,7 +271,7 @@ def compile_program(p,m):
             check_machine(work_to_machine((x,y,safe),off),tr,"Plan rapide")
             check_machine(work_to_machine((x,y,lo+p.depth),off),tr,"Plan de coupe")
     refz=m["z"][0][0]
-    out=["(NICOPCB R10.4 - GRAVURE UNIQUEMENT)",
+    out=["(NVPCB R12 - GRAVURE UNIQUEMENT)",
          "(SIMULATION - INTERDIT MACHINE)" if m["simulated"] else "(CARTE MESUREE - verifier physiquement avant usage)",
          "(G54 X{} Y{} Z{})".format(*(fmt(a) for a in off)),
          "(REF X{} Y{} Z{} - NE PAS REZERO)".format(fmt(m["x"][0]),fmt(m["y"][0]),fmt(refz)),

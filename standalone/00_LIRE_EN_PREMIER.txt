@@ -1,60 +1,90 @@
-NVPcb R11 - atelier PCB autonome / GRBL 1.1
+NVPcb R12 - atelier PCB autonome / GRBL 1.1
 ==========================================
 
-OPTION A : application Windows portable (recommandee)
-Decompresser L'INTEGRALITE de l'archive dans un dossier utilisateur modifiable.
-Double-cliquer NVPcb.exe ; conserver le dossier _internal a cote.
-Python, Tkinter et PySerial sont deja embarques. Pas de Java ni UGS.
-Si SmartScreen affiche un avertissement, verifier la provenance du paquet
-GitHub nvmods/NVPcb avant de l'executer. L'executable n'est pas signe.
-
-OPTION B : sources Python
-Sous Windows 10 64 bits, installer Python 3.13 64 bits depuis
+INSTALLATION Windows 10/11 x64
+Version portable si l'action GitHub Windows est terminee : decompresser
+l'archive complete NVPcb-R12-Windows-x64 et lancer NVPcb.exe.
+Ne pas supprimer _internal. Pas de Python ni Java requis pour le portable.
+Version sources : installer Python 3.13 x64 complet (Tcl/Tk, pip), puis
+decompresser ce dossier et lancer INSTALLER.bat une fois, puis LANCER.bat.
 https://www.python.org/downloads/windows/
-Choisir le programme d'installation complet, Tcl/Tk + pip, Add python.exe to PATH.
-Decompresser les sources ; double-cliquer INSTALLER.bat puis LANCER.bat.
-Le premier script cree .venv et installe uniquement pyserial==3.5 (PyPI).
-Il peut aussi utiliser le wheel officiel depose dans wheels.
-Pour tester hors machine : TESTER.bat.
-L'ancien code est compatible Python 3.7+, mais Windows 7 et Python 3.7/3.8
-ne sont plus securises et le paquet portable cible Windows 10/11 x64.
+Si Python et Tkinter existent deja, le script cherche l'interpreteur
+directement. Il installe pyserial 3.5 dans .venv. TESTER.bat = tests locaux.
 
-MIGRATION R10.4
-Le moteur controller.py, les modules de compensation, les NC exemples
-et leurs empreintes sont identiques au ZIP R10.4 distribue. Seul grbl.py
-ajoute une notification passive des rapports deja recus ; homing, commandes,
-delais, alarmes, limites, palpage, flux et ecritures d'offset inchanges.
-Ne jamais connecter UGS, gSender, Candle ou LightBurn au meme port.
-Retrouver les cartes en copiant sessions/ depuis l'ancienne R10.4 dans
-le dossier de NVPcb.exe (ou du script NicoPCB.py). Ne pas copier un
-fichier de carte en supposant qu'il correspond au montage : ouvrir le NC
-original exact, charger la carte, homing et controle court selon R10.4.
-Ne refaire les zeros que si le montage ou la reference l'exige.
-Le port COM36 est le defaut historique. Choisir le port reel.
-Le moteur ne modifie aucun parametre GRBL a la connexion.
-En cas de probleme de homing : conserver journal_grbl.log, verifier les
-entrees XYZ/P et la mecanique ; ne pas desactiver les limites.
+R12 : UN PROJET, PLUSIEURS OPERATIONS
+- Charger le NC isolation original. Les fichiers voisins 03_Percage...
+  et 06/07/08_Detourage... (ou autre numero) sont reconnus dans le meme
+  dossier si le NC isolation est nomme 01_Isolation... .
+- Autres noms : Perçage / Détourage > Ajouter NC ; confirmer le diametre.
+  Retirer permet de retirer une operation du projet, pas d'effacer le NC.
+  Aucune geometrie Carrefour n'est programmee en dur. Les dimensions,
+  trous, profondeurs, passes et chemins proviennent des NC.
+  Verifier visuellement que tous les NC correspondent au meme PCB,
+  cote cuivre, G54 XY et orientation. Ne pas melanger les dossiers.
+- Par defaut, le maillage couvre isolation + tous les perçages/contours.
+  Les bornes de mesure sont les centres des outils : le cuivre, le martyr,
+  la course et les brides doivent aussi couvrir le diametre des outils.
+- Chaque operation garde son empreinte et son diametre. La carte lie
+  le NC isolation et le jeu d'operations. Charger les memes NC a la reprise.
+  Les anciens JSON peuvent etre charges avec les fichiers exacts.
+- On peut ajouter une operation apres le maillage et conserver les mesures
+  si toute la zone est deja couverte, sans modifier la fixation ni les
+  precedentes operations effectuees. Confirmer puis recontroler cuivre.
+  Si le contour est rectangulaire et seul le contour manque : complement
+  sur cuivre intact possible avec le meme projet. Autres formes : maillage
+  complet avant usinage. Ne jamais extrapoler ni repalper un sillon.
+- Les exemples V1 restent dans exemples ; V2 initiale dans
+  exemples/Carrefour_V2_R02 et V2 a grandes pastilles dans
+  exemples/Carrefour_V2_R03, a utiliser pour le vrai PCB.
+  R03 : 94 x 94 mm, 90 trous, maillage X1..97/Y1..97 (13x13 propose).
+  Charger son 01_Isolation_Z30um.nc. Choisir 03/04/05 puis 08 doux.
+  Les NC originaux n'ont pas ete modifies.
 
-INTERFACE
-Gauche : position piece et machine, homing, deplacements, zero XY/Z.
-Centre : NC original (pas un apercu des ordres compenses) / carte Z,
-point orange = derniere position GRBL recue, avancement et duree ecoulee.
-Le pourcentage d'usinage compte les commandes acquittees et reste a
-99 % tant que la fin (Idle, offsets controles) n'est pas confirmee.
-Pendant le homing, la position n'est actualisee qu'aux rapports existants.
-Droite : cartographie, gravure, outils de perçage/detourage Carrefour.
-Les sections sont independantes; les validations machine R10.4 restent.
-Les panneaux de commande sont defilables.
-Les fonctions GRBL generiques, import CAM Gerber/Excellon, SVG et laser
-de l'ancien fork UGS ne sont pas incluses dans cette premiere version
-autonome. Utiliser un NC isolation prepare et conforme au parseur R10.4 ;
-finitions limitees aux fichiers Carrefour authentifies fournis.
-Pas de pause/reprise temps reel : l'arret logiciel R10.4 reste disponible.
-Il ne remplace jamais l'arret materiel.
-Le mode simulation ne permet ni usinage ni export reel.
+PALPAGE DEPUIS LE HAUT POUR TOUT OUTIL
+- Homing, retirer les clips pour les deplacements XY, definir le zero XY
+  au datum, puis placer l'outil au-dessus d'un point de cuivre nu intact.
+  Tester les clips si besoin. Aucun besoin d'approcher le cuivre a la main.
+- Premier zero : gauche > Palper Z depuis le haut. Course max initiale
+  30 mm (plafonnee a la course Z reelle). Recherche G38.2 depuis Z haut
+  (Z machine -1 avec $27=1), F70 par defaut, reglable 20-100 mm/min.
+  Trois mesures precises a F10 (5-15 reglable). Seules ces trois mesures
+  definissent G54 Z ; G54 XY conserve. Palpage direct, epaisseur 0.
+  Choisir une course de recherche adaptee et surveiller la descente ;
+  une absence de contact peut heurter le PCB.
+- Nouveau foret, fraise de contour OU retour a la fraise V : ouvrir
+  le JSON existant, choisir l'outil, Position reference / Palper outil
+  depuis Z haut. Recherche sous l'ancien contact + marge max (10 mm
+  par defaut, automatiquement plafonnee a la course Z). Trois contacts
+  fins, recontrole court ; le maillage n'est pas refait.
+- Si l'outil n'a pas change entre deux passes, simple recontrole court
+  (pas de nouveau zero). Ne pas refaire le test des clips sans besoin.
+- Recherche sans contact / alarme : pas de nouvelle descente automatique.
+  Verifier l'outil, la continuite, le coupleur et les fins de course.
+- Retirer les DEUX clips avant rotation, carter et aspiration adaptes,
+  martyr rigide, protection oculaire, arret materiel et surveillance.
+  L'arret logiciel ne remplace jamais l'arret materiel. Aucun parametre
+  GRBL ecrit. Le filtre de parasites en perçage R10.4 est inchange.
 
-PREMIER ESSAI
-Machine deconnectee : ouvrir exemples/00_Test_20x10_Z30um.nc, simulation.
-Puis machine sans outil et sans clips, homing sous surveillance.
-Reprendre la procedure habituelle de R10.4 (voir HISTORIQUE_R10_4.txt).
-Aucun essai materiel reel de la R11 n'a ete effectue pendant le developpement.
+LIMITES ACTUELLES
+Format lineaire GRBL absolu, G21 G90 G17 G94 G54, S1000, M5 final,
+G0 Z positif et G0 X Y, G1 Z F, G1 X Y F pour contours.
+Isolation : profondeur unique 0,005 a 0,100 mm ; passes maxi 0,030.
+Finition : plongees <= 3 mm sous cuivre, increments perçage <= 0,60,
+contour <= 0,30 ; chaque passe de contour fermee et meme segmentation.
+Finition XY et Z limitees aux avances prudentes connues ; conserve les
+profondeurs et les attaches codees. Mesurer l'epaisseur reelle du PCB
+et verifier le martyr ; la peau residuelle est nominale.
+Les cycles G81/G83, arcs, G91, changements d'origine, macros, M6 et
+G-code arbitraire ne sont pas pris en charge. Gerber/Excellon direct
+et laser ne sont pas inclus dans la R12 autonome.
+Pour une reprise de contour : seulement PREMIERE passe interrompue,
+fixation intacte, et profil doux avec peau de meme trajectoire/profondeurs.
+Pour les perçages : reprendre depuis le premier trou apres inspection.
+Aucune reprise automatique. Pas de pause/reprise temps reel.
+
+TESTER AVANT FABRICATION
+Utiliser d'abord la simulation hors machine, puis homing machine vide,
+palpage sur chute et parcours a vide sous surveillance. Les tests de
+logiciel sont executes sur simulateur, pas sur la CNC physique.
+HISTORIQUE_R10_4.txt documente les anciennes versions ; en cas de
+contradiction, suivre le present guide R12.

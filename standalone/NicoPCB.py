@@ -1,4 +1,5 @@
 """Desktop GUI for 3018 PCB surface probing. Python 3.7+ tkinter."""
+from dataclasses import replace
 import csv
 import json
 import math
@@ -14,8 +15,9 @@ from autolevel_core import (SafetyError,parse_program,validate_grid,load_map,
 from grbl import GRBL, SerialTransport, FakeTransport
 from controller import (Controller, MapCheckError, FINISH_TOL, TOL,
                         TOOL_SEARCH_FEED, TOOL_SEARCH_MIN, TOOL_SEARCH_MAX, TOOL_MARGIN_DEFAULT, tool_search_window)
-from finishing import KNOWN, OUTLINE, GENTLE_SKIN_NAME, load_finish, is_carrefour, covers, compile_finish, edge_nodes
-from multipass import at_depth, depth_plan, last_depth, validate_reuse, reference_points
+from finishing import (load_finish, inferred_diameter, board_bounds, project_key, covers,
+                       compile_finish, edge_nodes, recovery_outline, finish_by_digest)
+from multipass import at_depth, depth_plan, last_depth, validate_reuse, reference_points, rebind_project
 
 BASE=Path(__file__).resolve().parent
 DATA_ROOT=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else BASE
@@ -60,7 +62,7 @@ class OperationTabs(tk.Frame):
 
 class App:
     def __init__(self,root):
-        self.root=root;self.root.title("NVPcb R11 — Atelier PCB autonome")
+        self.root=root;self.root.title("NVPcb R12 — Atelier PCB autonome")
         self.root.geometry("1280x780");self.root.minsize(1000,640)
         if sys.platform=="win32":
             try:self.root.state("zoomed")
@@ -75,12 +77,12 @@ class App:
         self.final_depth=tk.StringVar(value="0.030");self.pass_step=tk.StringVar(value="0.030")
         self.pass_status=tk.StringVar(value="Aucune passe réalisée")
         self.ref_preview=[];self.map_matches=False
-        self.full_board=tk.BooleanVar(value=False);self.finish_choice=tk.StringVar(value=list(KNOWN)[0]);self.finish_info=tk.StringVar(value="Choisir le perçage ou le contour.")
+        self.full_board=tk.BooleanVar(value=False);self.finish_choice=tk.StringVar(value=ISO_TOOL);self.finish_info=tk.StringVar(value="Choisir le perçage ou le contour.")
         self.coords=tk.StringVar(value="X —   Y —   Z —")
         self.machine_coords=tk.StringVar(value="Machine : —")
         self.ref_status=tk.StringVar(value="Homing —  ·  XY —  ·  Z —")
         self.jog_xy=tk.StringVar(value="10");self.jog_z=tk.StringVar(value="0.1")
-        self.probe_dist=tk.StringVar(value="1.5");self.probe_feed=tk.StringVar(value="10")
+        self.probe_dist=tk.StringVar(value="30");self.probe_feed=tk.StringVar(value="10")
         self.tool_margin=tk.StringVar(value=str(TOOL_MARGIN_DEFAULT));self.tool_search_feed=tk.StringVar(value=str(int(TOOL_SEARCH_FEED)))
         self.port=tk.StringVar(value="COM36")
         self.nx=tk.StringVar(value="9");self.ny=tk.StringVar(value="8")
@@ -139,7 +141,7 @@ class App:
 
         header=tk.Frame(self.root,bg="#111e2c",padx=14,pady=10);header.pack(fill="x")
         tk.Label(header,text="NV",bg="#226ba5",fg="white",font=("Segoe UI",14,"bold"),padx=9,pady=5).pack(side="left")
-        tk.Label(header,text="NVPcb R11",bg="#111e2c",fg=INK,font=("Segoe UI",19,"bold")).pack(side="left",padx=(9,14))
+        tk.Label(header,text="NVPcb R12",bg="#111e2c",fg=INK,font=("Segoe UI",19,"bold")).pack(side="left",padx=(9,14))
         tk.Label(header,text="CNC 3018  ·  GRBL 1.1",bg="#23435e",fg="#c7e6fb",font=("Segoe UI",10,"bold"),padx=10,pady=6).pack(side="left")
         self.connect_btn=ttk.Button(header,text="Connecter",style="Primary.TButton",command=self.connect);self.connect_btn.pack(side="right",padx=(4,0))
         self.disconnect_btn=ttk.Button(header,text="Déconnecter",command=self.disconnect);self.disconnect_btn.pack(side="right",padx=(4,0))
@@ -191,14 +193,17 @@ class App:
         self.raise_btn=ttk.Button(keys,text="Z haut",command=self.raise_z,width=5);self.raise_btn.grid(row=1,column=3,padx=2,pady=2)
         self.refresh_btn=ttk.Button(keys,text="Lire",command=self.refresh,width=5);self.refresh_btn.grid(row=1,column=1,padx=2,pady=2)
         self.zero_btn=ttk.Button(prep,text="Zéro XY ici (G54)",command=self.zero_xy);self.zero_btn.pack(fill="x",pady=2)
-        title(prep,"Zéro Z sur cuivre nu")
+        title(prep,"Zéro Z depuis Z haut")
         self.probe_btn=ttk.Button(prep,text="Tester la continuité",command=self.verify_probe);self.probe_btn.pack(fill="x",pady=2)
         row=ttk.Frame(prep);row.pack(fill="x",pady=2)
-        ttk.Label(row,text="Course mm").pack(side="left")
+        ttk.Label(row,text="Course max").pack(side="left")
         self.dist_entry=ttk.Entry(row,textvariable=self.probe_dist,width=5);self.dist_entry.pack(side="left",padx=4)
-        ttk.Label(row,text="F mm/min").pack(side="left")
+        ttk.Label(row,text="F fin").pack(side="left")
         self.zfeed_entry=ttk.Entry(row,textvariable=self.probe_feed,width=5);self.zfeed_entry.pack(side="left",padx=4)
-        self.z_btn=ttk.Button(prep,text="Palper et mettre Z à zéro",style="Primary.TButton",command=self.zero_z);self.z_btn.pack(fill="x",pady=2)
+        row=ttk.Frame(prep);row.pack(fill="x",pady=2)
+        ttk.Label(row,text="F recherche (mm/min)").pack(side="left")
+        self.initial_search_entry=ttk.Entry(row,textvariable=self.tool_search_feed,width=5);self.initial_search_entry.pack(side="right")
+        self.z_btn=ttk.Button(prep,text="Palper Z depuis le haut",style="Primary.TButton",command=self.zero_z);self.z_btn.pack(fill="x",pady=2)
         self.diag_btn=ttk.Button(prep,text="Diagnostic entrées / broche",command=self.diagnostic_inputs)
         self.diag_btn.pack(fill="x",pady=2)
         ttk.Label(prep,text="Maintien : relâcher pour arrêter. XY en position haute.",wraplength=236).pack(anchor="w",pady=2)
@@ -242,7 +247,7 @@ class App:
         ttk.Label(work,textvariable=self.src,wraplength=295).pack(anchor="w")
         ttk.Label(work,textvariable=self.bounds,wraplength=295).pack(anchor="w")
         title(work,"Maillage sur la zone du NC")
-        self.full_check=ttk.Checkbutton(work,text="Inclure le contour du carrefour",variable=self.full_board);self.full_check.pack(anchor="w")
+        self.full_check=ttk.Checkbutton(work,text="Inclure perçages et contours du projet",variable=self.full_board);self.full_check.pack(anchor="w")
         form=ttk.Frame(work);form.pack(fill="x")
         self.entries=[]
         specs=[("Points X",self.nx,"Points Y",self.ny),("Z haut",self.top,"Z bas",self.bottom),("F mm/min",self.feed,None,None)]
@@ -270,8 +275,12 @@ class App:
         self.job_btn=ttk.Button(passes,text="Graver la prochaine passe",style="Primary.TButton",command=lambda:self.job(False));self.job_btn.pack(fill="x",pady=2)
         ttk.Label(passes,text="Entre deux passes : reconnecter les clips, contrôler la carte puis retirer les clips. Test mémorisé.",wraplength=295).pack(anchor="w",pady=3)
         title(suite,"Outil ou opération au choix")
-        self.finish_box=ttk.Combobox(suite,textvariable=self.finish_choice,values=[ISO_TOOL]+list(KNOWN),state="readonly",width=25)
-        self.finish_box.pack(fill="x",pady=2);self.finish_box.bind("<<ComboboxSelected>>",lambda e:self.update_buttons())
+        self.finish_box=ttk.Combobox(suite,textvariable=self.finish_choice,values=[ISO_TOOL],state="readonly",width=25)
+        self.finish_box.pack(fill="x",pady=2)
+        row=ttk.Frame(suite);row.pack(fill="x",pady=(0,3))
+        self.import_finish_btn=ttk.Button(row,text="Ajouter NC…",command=self.import_finishes);self.import_finish_btn.pack(side="left",fill="x",expand=True,padx=(0,3))
+        self.remove_finish_btn=ttk.Button(row,text="Retirer",command=self.remove_finish);self.remove_finish_btn.pack(side="right")
+        self.finish_box.bind("<<ComboboxSelected>>",lambda e:self.update_buttons())
         ttk.Label(suite,textvariable=self.finish_info,wraplength=295).pack(anchor="w",pady=3)
         row=ttk.Frame(suite);row.pack(fill="x",pady=1)
         self.tool_prepare_btn=ttk.Button(row,text="Position référence",command=self.prepare_tool);self.tool_prepare_btn.pack(side="left",fill="x",expand=True,padx=(0,3))
@@ -291,7 +300,7 @@ class App:
             b.pack(side="left",padx=2);self.bind_jog(b,'Z',sign);self.jog_buttons.append(b)
         ttk.Radiobutton(row,text="Maintien",variable=self.jog_mode,value="maintien").pack(side="left",padx=2)
         ttk.Radiobutton(row,text="Pas",variable=self.jog_mode,value="pas").pack(side="left")
-        self.edge_btn=ttk.Button(suite,text="Compléter le contour (22 points)",command=self.edges);self.edge_btn.pack(fill="x",pady=2)
+        self.edge_btn=ttk.Button(suite,text="Compléter le contour",command=self.edges);self.edge_btn.pack(fill="x",pady=2)
         self.recover_btn=ttk.Button(suite,text="Reprendre usinage interrompu",command=self.recover)
         self.recover_btn.pack(fill="x",pady=2)
         self.finish_dry_btn=ttk.Button(suite,text="Parcours à vide",command=lambda:self.finish_job(True));self.finish_dry_btn.pack(fill="x",pady=2)
@@ -383,7 +392,7 @@ class App:
         enable(self.probe_btn,ready and home);enable(self.pass_probe_btn,ready and home);enable(self.disconnect_btn,ready and g is not None)
         enable(self.diag_btn,ready and home and not g.tool_pending)
         enable(self.scan_btn,ready and z and self.probe_ok and self.program is not None and not g.tool_pending)
-        enable(self.full_check,ready and bool(self.program and is_carrefour(self.program)))
+        enable(self.full_check,ready and bool(self.program and self.program.finishes))
         enable(self.demo_btn,ready and g is None and self.program is not None)
         enable(self.stop_btn,self.busy);enable(self.run_btn,ready);enable(self.refresh_btn,ready and g is not None)
         for b in self.jog_buttons:enable(b,(ready and home) or b is self.hold_widget)
@@ -391,14 +400,16 @@ class App:
         for b in [self.xy_step,self.z_step]:b.configure(state="readonly" if ready and home else "disabled")
         enable(self.z_btn,ready and xy and self.probe_ok and not g.tool_pending)
         enable(self.zero_btn,ready and home and not g.tool_pending)
-        for e in self.entries+[self.dist_entry,self.zfeed_entry]+self.pass_entries:enable(e,ready)
+        for e in self.entries+[self.dist_entry,self.zfeed_entry,self.initial_search_entry]+self.pass_entries:enable(e,ready)
         enable(self.plus_btn,ready and matching and last_depth(self.measure)<.10-1e-7)
         enable(self.recheck_btn,ready and home and self.probe_ok and matching and bool(self.ref_preview) and not g.tool_pending)
         engraving_ok=bool(live and not self.measure.get("recovery_drill") and not self.measure.get("recovery_outline") and g.reference_profile=="isolation" and g.tool_digest in (None,"isolation") and (not self.measure.get('done_finish') or g.tool_digest=="isolation"))
         enable(self.dry_btn,ready);enable(self.job_btn,ready);enable(self.export_btn,engraving_ok)
         enable(self.iso_tool_btn,ready)
         self.finish_box.configure(state="readonly" if ready else "disabled")
-        car=bool(self.program and is_carrefour(self.program))
+        has_ops=bool(self.program and self.program.finishes)
+        enable(self.import_finish_btn,ready and self.program is not None and not (g and g.tool_pending))
+        enable(self.remove_finish_btn,ready and has_ops and self.finish_choice.get()!=ISO_TOOL and not (g and g.tool_pending))
         pending=bool(g and g.tool_pending)
         # Reference buttons remain available even if a prerequisite is missing:
         # they explain it rather than silently disabling the workflow.
@@ -406,7 +417,9 @@ class App:
         enable(self.tool_cancel_btn,ready and pending)
         enable(self.recover_btn,ready and home and self.measure is not None and bool(self.measure.get("interrupted")) and not self.measure.get("outline_done") and not self.measure.get("simulated"))
         enable(self.tool_probe_btn,ready and home);enable(self.finish_check_btn,ready)
-        enable(self.edge_btn,ready and bound and g.reference_ok and self.probe_ok and car and not covers(self.measure,OUTLINE) and not self.measure.get('edge_map') and not self.measure.get('recovery_outline'))
+        selected=self.selected_tool()
+        edge_possible=bool(selected and selected.mode=='outline' and selected.rectangular and bound and g.tool_digest==selected.digest and not covers(self.measure,selected.bounds))
+        enable(self.edge_btn,ready and edge_possible and g.reference_ok and self.probe_ok and not self.measure.get('recovery_outline'))
         f=None
         if not self.program:self.finish_info.set("Ouvrir le NC original.")
         elif not self.measure:self.finish_info.set("Charger la carte JSON.")
@@ -415,19 +428,19 @@ class App:
         elif not home:self.finish_info.set("Connecter puis Homing.")
         elif not self.ref_preview:self.finish_info.set("Aucun point de référence intact.")
         elif self.finish_choice.get()==ISO_TOOL:self.finish_info.set("Fraise V · retour à Gravure après référence.")
-        elif not car:self.finish_info.set("Finition Carrefour : NC original requis.")
+        elif not has_ops:self.finish_info.set("Ajouter les fichiers NC de ce PCB.")
         else:
             try:
-                f=load_finish(self.finish_choice.get())
+                f=self.selected_tool()
                 done=(self.measure or {}).get('done_finish',[])
                 state="Déjà fait (rejouable)" if f.digest in done else "À faire"
-                label=("Doux · 0,15 mm/passe · F60" if f.gentle else "Peau 0,2 mm nominale · Z -1,4" if f.skin else "Contour traversant · Z -1,8" if f.mode=="outline" else "Perçage")
+                label=("{} · Z -{:.3f} · pas {:.3f}".format("{} trous".format(f.count) if f.mode=="drill" else "{} passes".format(f.count),f.max_depth,f.max_step))
                 self.finish_info.set("{} · Ø {:.1f} mm · {}".format(state,f.diameter,label))
                 compile_finish(f,self.measure)
                 if pending:self.finish_info.set(label+" · Z haut : remettre les clips puis palper.")
                 elif not g.reference_ok or g.tool_digest!=f.digest:self.finish_info.set(label+" · "+("Recontrôler carte" if g.tool_digest==f.digest else "Palper outil depuis Z haut."))
             except Exception:
-                self.finish_info.set("Contour : complément de carte requis.")
+                self.finish_info.set("Zone hors carte ou profil incompatible : vérifier le maillage.")
         enable(self.finish_dry_btn,ready and self.finish_choice.get()!=ISO_TOOL);enable(self.finish_job_btn,ready and self.finish_choice.get()!=ISO_TOOL)
         enable(self.save_map_btn,ready and self.measure is not None);enable(self.load_map_btn,ready and not (g and g.tool_pending));enable(self.last_map_btn,ready and LAST_MAP.is_file() and not (g and g.tool_pending))
         def mark(v):return "OK" if v else "—"
@@ -493,10 +506,24 @@ class App:
         if not messagebox.askyesno("Origine XY","Définir ici X=0 et Y=0 du PCB ? Aucun mouvement. La référence Z sera à refaire."):return
         self.invalidate();self.begin("Zéro XY",self.g.zero_xy)
     def zero_z(self):
-        try:d=float(self.probe_dist.get().replace(",","."));f=float(self.probe_feed.get().replace(",","."))
-        except ValueError:messagebox.showerror("Palpage Z","Valeurs numériques invalides.");return
-        if not messagebox.askyesno("Zéro Z cuivre","Fraise immobile, environ 0,5 à 1 mm au-dessus du cuivre nu ? Clips reliés et broche arrêtée ?\n\nLa fraise descend au maximum de {:.2f} mm, trois mesures, puis remonte. Épaisseur palpeur = 0.\nSurveiller et garder l'arrêt matériel accessible.".format(d)):return
-        self.invalidate();self.begin("Zéro Z",lambda:self.g.zero_z(d,f))
+        if not self.g or not self.homed or not self.g.xy_ready:
+            messagebox.showinfo("Zéro Z","Connecter, faire le homing, définir XY puis placer l’outil au-dessus du cuivre.");return
+        if not self.probe_ok:
+            self.verify_probe();return
+        try:
+            d=float(self.probe_dist.get().replace(",","."))
+            f=float(self.probe_feed.get().replace(",","."))
+            fast=float(self.tool_search_feed.get().replace(",","."))
+            need(math.isfinite(d) and d>=.5 and 5<=f<=15 and TOOL_SEARCH_MIN<=fast<=TOOL_SEARCH_MAX,"Course ou avance invalide.")
+            high=-self.g.settings[27];low=max(-self.g.travel[2]+MARGIN+.05,high-d)
+        except Exception as e:messagebox.showerror("Palpage Z",str(e));return
+        if not messagebox.askyesno("Zéro Z depuis le haut",
+            "La pointe est-elle au-dessus de cuivre NU conducteur, à XY actuel ? Clips raccordés et broche arrêtée ?\n\n"
+            "Remontée au Z haut machine puis G38.2 à F{:.1f}, course maximale {:.2f} mm (Z machine {:.3f}). Trois contacts fins à F{:.1f}. Épaisseur palpeur 0.\n"
+            "Surveiller : une absence de contact peut faire heurter le PCB. Laisser l’arrêt matériel accessible.\n"
+            "Un nouveau zéro initial invalide l’ancienne carte. Pour un outil changé sur une carte existante, utiliser Référencer fraise / outil. Continuer ?".format(fast,high-low,low,f)):return
+        self.invalidate()
+        self.begin("Zéro Z",lambda:self.g.zero_z_from_top(d,f,fast))
     def next_plan(self):
         need(self.program is not None and self.measure is not None,"NC et carte requis.")
         previous=last_depth(self.measure); final=float(self.final_depth.get().replace(",","."))
@@ -560,11 +587,12 @@ class App:
         if not dry:self.mapkind.set("GRAVURE EN COURS — CARTE UTILISÉE")
         self.begin("Parcours à vide" if dry else "Gravure réelle",lambda:self.g.run_job(p,m,dry,on_progress=lambda *a:self.events.put(("jobprogress",*a)),depth=depth,allow_after_drill=True,allow_repeat=True))
     def selected_tool(self):
-        return None if self.finish_choice.get()==ISO_TOOL else load_finish(self.finish_choice.get())
+        if not self.program or self.finish_choice.get()==ISO_TOOL:return None
+        return next((f for f in self.program.finishes if f.name==self.finish_choice.get()),None)
     def tool_context(self):
-        if self.program is None and self.finish_choice.get()!=ISO_TOOL:
-            if messagebox.askyesno("Carrefour","Ouvrir le NC original fourni du Carrefour ?"):
-                self.set_program(BASE/"exemples"/"01_Isolation_Z30um.nc")
+        if not self.program:
+            messagebox.showinfo("NC original","Ouvrir d’abord le NC isolation du PCB.")
+            self.open_program()
         if self.measure is None:
             messagebox.showinfo("Carte requise","Charger le JSON de la carte mesurée. Aucun nouveau maillage n'est nécessaire si elle est encore valide.")
             self.open_map()
@@ -575,7 +603,7 @@ class App:
         validate_reuse(self.program,self.measure)
         f=self.selected_tool()
         self.g._recovery_tool(self.measure,f)
-        need(f is None or is_carrefour(self.program),"Le NC original du Carrefour est requis pour ces opérations.")
+        need(self.finish_choice.get()==ISO_TOOL or f is not None,"Choisir une opération du projet.")
         points=reference_points(self.program,self.measure)
         return f,points
     def recover(self):
@@ -583,26 +611,27 @@ class App:
             need(self.g and self.homed,"Connecter puis effectuer le homing, sans refaire les zéros.")
             need(self.measure and self.measure.get("interrupted") and not self.measure.get("simulated"),"Charger la carte réelle interrompue.")
             if not self.program:
-                if not messagebox.askyesno("NC original","Ouvrir le NC original Carrefour fourni ?"):return
-                self.set_program(BASE/"exemples"/"01_Isolation_Z30um.nc")
+                self.open_program()
+                need(self.program,"Ouvrir le NC original du projet.")
             if (self.measure.get("interrupted_job") or {}).get("mode")=="outline":
+                f=recovery_outline(self.program,self.measure["interrupted_job"]["digest"])
                 if not messagebox.askyesno("Reprise contour doux",
-                        "Confirmer : arrêt pendant la PREMIÈRE passe de 07 ou 08 (profondeur au plus 0,30 mm), plaque toujours parfaitement fixée, non déplacée ni déformée, fraise Ø2 contrôlée, coupleur et pince serrés. G54 XY inchangé. Aucun obstacle.\n\n"
-                        "Conserver la carte et les 22 mesures de contour ; ne jamais repalper le sillon déjà usiné. Repartir du début en passes de 0,15 mm. Continuer ?"):
+                        "Confirmer : arrêt pendant la PREMIÈRE passe (profondeur au plus 0,30 mm), plaque toujours parfaitement fixée, non déplacée ni déformée, outil contrôlé, coupleur et pince serrés. G54 XY inchangé. Aucun obstacle.\n\n"
+                        "Conserver la carte ; ne jamais repalper le sillon déjà usiné. Repartir du début avec {}. Continuer ?".format(f.name)):
                     return
                 keep=messagebox.askyesnocancel("Même fraise ?",
-                    "La même fraise Ø2 est-elle toujours montée, intacte, sans glissement ni modification de longueur, et G54 Z inchangé ?\n\n"
+                    "La même fraise est-elle toujours montée, intacte, sans glissement ni modification de longueur, et G54 Z inchangé ?\n\n"
                     "Oui : conserver Z et faire seulement le contrôle court intérieur.\nNon : référencer l'outil sur cuivre intact.\nAnnuler : ne rien modifier.")
                 if keep is None:return
-                self.finish_choice.set(GENTLE_SKIN_NAME)
+                self.finish_choice.set(f.name)
                 self.invalidate()
                 self.begin("Préparation reprise",lambda:self.g.recover_outline(self.program,self.measure,confirmed=True,keep_tool=keep))
                 return
             f=self.selected_tool()
             need(f and f.mode=="drill","Choisir le diamètre de perçage interrompu.")
             legacy="interrupted_job" not in self.measure
-            legacy_text=("Ancienne carte R05 : confirmer que l’arrêt était au PREMIER trou Ø0,9 (X13,460 / Y14,500), pas lors d'un détourage ou d’une gravure.\n\n" if legacy else "")
-            need(not legacy or f.name=="03_Percage_0p9mm_PCB1p6.nc","Pour cet incident R05 documenté, choisir Ø0,9 mm.")
+            legacy_text=("Ancienne carte sans type d’arrêt : confirmer que l’arrêt était au PREMIER trou du premier fichier de perçage, pas lors d’un détourage ou d’une gravure.\n\n" if legacy else "")
+            need(not legacy or f==next((o for o in self.program.finishes if o.mode=="drill"),None),"Pour une carte ancienne non identifiée, choisir le premier perçage du projet.")
             if not messagebox.askyesno("Reprise contrôlée",legacy_text+
                 "Machine inspectée, foret intact ou remplacé, coupleur Z serré, PCB et martyr immobiles, même G54 XY, aucun détourage commencé ?\n\n"
                 "La reprise conservera la carte uniquement pour ce perçage. Il faudra re-référencer le foret et valider les 3 points. Le perçage recommencera au premier trou ; contrôler les trous déjà amorcés. Aucun mouvement maintenant. Continuer ?"):
@@ -611,7 +640,10 @@ class App:
             self.begin("Préparation reprise",lambda:self.g.recover_drill(self.program,self.measure,f,confirmed=True,legacy_first_hole=legacy))
         except Exception as e:messagebox.showerror("Reprise refusée",str(e))
     def iso_tool(self):
-        self.finish_choice.set(ISO_TOOL);self.tabs.select(3);self.update_buttons()
+        self.finish_choice.set(ISO_TOOL)
+        if self.measure is None:
+            self.zero_z();return
+        self.tabs.select(3);self.update_buttons()
         self.new_tool()
     def prepare_tool(self):
         try:f,points=self.tool_context();x,y,z=points[0]
@@ -645,14 +677,19 @@ class App:
         if not messagebox.askyesno("Palpage automatique depuis Z haut",
             "Outil monté et immobile, broche arrêtée, trajet Z libre. Les clips sont correctement reliés à l'outil et au cuivre NU intact ; les fils ne gênent pas. Les trois points orange sont intacts et conducteurs.\n\n"
             "Marge souhaitée {:.2f} mm ; appliquée {:.2f} mm (plafond automatique de course).\n"
-            "Remontée au Z haut machine puis recherche G38.2 à F{:.1f}, sur {:.2f} mm au maximum (limite Z machine {:.3f}). Trois contacts précis à F{:.1f}. Marge adaptée à la longueur du foret ?\n"
-            "Si le contact électrique ne fonctionne pas, le foret peut heurter le PCB : surveiller la descente et garder l'arrêt matériel accessible.\n\n"
+            "Remontée au Z haut machine puis recherche G38.2 à F{:.1f}, sur {:.2f} mm au maximum (limite Z machine {:.3f}). Trois contacts précis à F{:.1f}. Marge adaptée à la longueur de l’outil ?\n"
+            "Si le contact électrique ne fonctionne pas, l’outil peut heurter le PCB : surveiller la descente et garder l'arrêt matériel accessible.\n\n"
             "Contrôle de la carte : {:.3f} mm ; répétabilité 0,010 mm. Seul G54 Z est recalé. Lancer ?".format(d,effective,fast,-self.g.settings[27]-low,low,feed,TOL if f is None else FINISH_TOL)):return
         self.invalidate();self.begin("Z nouvel outil",lambda:self.g.zero_new_tool(self.program,self.measure,d,feed,finish=f,use_current=True,from_top=True,search_feed=fast))
     def edges(self):
-        if not messagebox.askyesno("Complément contour","Les 22 points de la périphérie X1–79 / Y1–69 sont-ils sur du cuivre NU intact, conducteur et bien fixé ? Le cuivre doit dépasser le trajet de la fraise. Vérifier les brides et les fils sur tout le périmètre.\n\nBroche arrêtée, clips raccordés : poursuivre ?"):return
+        try:
+            f,points=self.tool_context()
+            need(f and f.mode=="outline" and f.rectangular,"Contour rectangulaire requis ; sinon cartographie complète.")
+            nodes=edge_nodes(f.bounds)
+        except Exception as e:messagebox.showerror("Contour",str(e));return
+        if not messagebox.askyesno("Complément contour","Les {} points X {:.2f}–{:.2f} / Y {:.2f}–{:.2f} sont-ils sur cuivre NU intact, conducteur et bien fixé ? Vérifier brides et fils.\n\nBroche arrêtée, clips raccordés : poursuivre ?".format(len(nodes),*f.bounds)):return
         self.progress['value']=0
-        self.begin("Complément contour",lambda:self.g.measure_edges(self.program,self.measure,on_progress=lambda *a:self.events.put(("jobprogress",*a))))
+        self.begin("Complément contour",lambda:self.g.measure_edges(self.program,self.measure,on_progress=lambda *a:self.events.put(("jobprogress",*a)),finish=f))
     def finish_job(self,dry):
         try:
             f,points=self.tool_context()
@@ -666,21 +703,18 @@ class App:
             return
         try:compile_finish(f,self.measure)
         except Exception as e:
-            if f.mode=="outline" and not covers(self.measure,OUTLINE) and not self.measure.get("edge_map"):
-                messagebox.showinfo("Contour","La carte ne couvre pas le contour. Reconnecter les clips (test si non validé) et utiliser Compléter le contour (22 points).")
+            if f.mode=="outline" and not covers(self.measure,f.bounds):
+                messagebox.showinfo("Contour","La carte ne couvre pas le contour. Si rectangulaire : utiliser Compléter le contour sur cuivre intact. Sinon : cartographie complète avant usinage.")
             else:messagebox.showerror("Finition",str(e))
             return
-        unrecorded=last_depth(self.measure)<=0 or (f.mode=="outline" and len(self.measure.get("done_finish",[]))<3)
+        unrecorded=last_depth(self.measure)<=0 or (f.mode=="outline" and any(o.digest not in self.measure.get("done_finish",[]) for o in self.program.finishes if o.mode=="drill"))
         repeat=f.digest in self.measure.get("done_finish",[])
         if unrecorded and not dry and not messagebox.askyesno("Étapes non enregistrées","Des étapes précédentes ne sont pas enregistrées. Confirmer volontairement cette opération sans les refaire ? Le détourage reste la dernière opération sur cette carte."):return
         if repeat and not dry and not messagebox.askyesno("Opération déjà effectuée","Rejouer cette opération ? Un second perçage peut agrandir les trous."):return
-        if f.skin:
-            info="PEAU RÉSIDUELLE : PCB réellement 1,6 mm, découpe max 1,4 mm sous la surface mesurée. Peau nominale 0,2 mm + 4 attaches de 0,4 mm nominales. Vérifier l’épaisseur réelle, la compensation et le support ; une peau uniforme n’est pas garantie. Aucune autre opération CNC après ce contour."
-            if f.gentle:info+="\n10 passes de 0,15 mm maximum · F60 XY / F10 Z · S1000. Arrêter si effort anormal."
-        elif f.mode=="outline":
-            info="TRAVERSANT : PCB réellement 1,6 mm, martyr obligatoire. Profondeur max 1,8 mm ; 4 attaches."
-        else:
-            info="PCB réellement 1,6 mm, martyr obligatoire. Perçage max 1,8 mm sous cuivre."
+        info=("{} · profondeur maximale {:.3f} mm sous cuivre · incrément maximal {:.3f} mm. "
+              "Vérifier l’épaisseur réelle et le martyr. Le fichier fixe les profondeurs ; la peau/les attaches ne sont pas garanties. "
+              "Aucune autre opération CNC après détourage." if f.mode=="outline" else
+              "Perçage {} · profondeur maximale {:.3f} mm sous cuivre · incrément maximal {:.3f} mm. Vérifier épaisseur et martyr.").format(f.name,f.max_depth,f.max_step)
         if not messagebox.askyesno("Parcours à vide" if dry else "Finition réelle","Outil Ø {:.1f} mm référencé, LES DEUX clips entièrement retirés. Vérifier fixation, brides, aspiration et protections.\n\n{}\n\n{}".format(f.diameter,info,"Parcours à vide, broche arrêtée." if dry else "Usinage réel ; rester près de l’arrêt matériel.")):return
         self.progress['value']=0;self.step.set("0 %")
         if not dry and not self.mark_disk_pending({"mode":f.mode,"digest":f.digest}):return
@@ -695,22 +729,69 @@ class App:
         a=self.program
         self.src.set(a.filename)
         self.operation.set(a.filename);self.view="nc";self.progress["value"]=0;self.step.set("—")
-        self.full_board.set(is_carrefour(a))
-        self.nx.set(str(min(25,max(3,int(math.ceil((a.bounds[1]-a.bounds[0])/8))+1))))
-        self.ny.set(str(min(25,max(3,int(math.ceil((a.bounds[3]-a.bounds[2])/8))+1))))
-        self.bounds.set("X {:.2f} à {:.2f} · Y {:.2f} à {:.2f} mm\n{} contours · profondeur {:+.3f} mm".format(*a.bounds,a.contours,a.depth))
+        self.project_changed(reset_grid=True)
+        self.full_board.set(bool(a.finishes))
+        self.bounds.set("Isolation X {:.2f} à {:.2f} · Y {:.2f} à {:.2f} mm\n{} contours · Z {:+.3f} mm".format(*a.bounds,a.contours,a.depth))
         self.invalidate()
         if self.g:self.g.invalidate_map()
         self.log("NC validé : "+a.filename)
         self.suggest_plan()
         self.draw();self.update_buttons()
+    def project_changed(self,reset_grid=False):
+        a=self.program
+        names=[ISO_TOOL]+[f.name for f in a.finishes]
+        self.finish_box.configure(values=names)
+        if self.finish_choice.get() not in names:self.finish_choice.set(ISO_TOOL)
+        if reset_grid:
+            b=board_bounds(a)
+            self.nx.set(str(min(25,max(3,int(math.ceil((b[1]-b[0])/8))+1))))
+            self.ny.set(str(min(25,max(3,int(math.ceil((b[3]-b[2])/8))+1))))
+        self.full_board.set(bool(a.finishes))
+        self.log("Projet : {} finition(s) · {} trous".format(len(a.finishes),sum(f.count for f in a.finishes if f.mode=="drill")))
+        if self.g:self.g.invalidate_map()
+        self.invalidate();self.recalc();self.draw()
+    def change_finishes(self,items):
+        new=replace(self.program,finishes=tuple(items))
+        candidate=None
+        if self.measure and not self.measure.get("simulated"):
+            try:
+                candidate=rebind_project(self.program,new,self.measure)
+            except Exception:
+                if not messagebox.askyesno("Modifier le projet","La carte actuelle ne couvre pas / ne correspond pas au nouveau projet. Il faudra mesurer une plaque adaptée et non usinée. Continuer ?"):return False
+            else:
+                if not messagebox.askyesno("Modifier le projet","Toutes les nouvelles opérations sont couvertes par la carte. Conserver les mesures et refaire uniquement un contrôle court, sans rescanner ?"):return False
+        self.program=new
+        if candidate is not None:self.measure=candidate
+        self.project_changed(reset_grid=True);self.update_buttons()
+        if candidate is not None:self.autosave()
+        return True
+    def import_finishes(self):
+        if not self.program:return
+        paths=filedialog.askopenfilenames(title="Importer les NC de perçage / détourage du PCB",filetypes=[("G-code","*.nc *.gcode *.tap"),("Tous","*.*")])
+        if not paths:return
+        try:
+            items=list(self.program.finishes)
+            for path in paths:
+                default=inferred_diameter(path)
+                d=simpledialog.askfloat("Diamètre outil",Path(path).name+"\nDiamètre réel/nominal en mm :",initialvalue=default if default is not None else 1.0,minvalue=.1,maxvalue=6,parent=self.root)
+                if d is None:return
+                f=load_finish(path,d)
+                need(not any(o.name==f.name and o!=f for o in items),"Nom déjà utilisé : retirer d’abord l’ancienne opération.")
+                if f not in items:items.append(f)
+            if not messagebox.askyesno("Associer les NC","Confirmer : toutes les opérations concernent la même carte, le même G54 XY et le même côté cuivre.\n"+"\n".join("{} · {} · Ø {:.2f}".format(f.name,f.mode,f.diameter) for f in items)):return
+            self.change_finishes(items)
+        except Exception as e:messagebox.showerror("NC finition refusé",str(e))
+    def remove_finish(self):
+        f=self.selected_tool()
+        if f is not None and messagebox.askyesno("Retirer l’opération","Retirer de ce projet : "+f.name+" ? Le fichier original ne sera pas supprimé."):
+            self.change_finishes([o for o in self.program.finishes if o!=f])
     def open_program(self):
         p=filedialog.askopenfilename(initialdir=str(BASE/"exemples"),filetypes=[("G-code", "*.nc *.gcode *.tap"),("Tous les fichiers","*.*")])
         if p:self.set_program(p)
     def config(self):
         need(self.program is not None,"Charger un NC.")
         nx=int(self.nx.get());ny=int(self.ny.get());top=float(self.top.get().replace(",","."));bot=float(self.bottom.get().replace(",","."));feed=float(self.feed.get().replace(",","."))
-        x0,x1,y0,y1=OUTLINE if self.full_board.get() and is_carrefour(self.program) else self.program.bounds
+        x0,x1,y0,y1=board_bounds(self.program) if self.full_board.get() else self.program.bounds
         xs=axis(x0,x1,nx);ys=axis(y0,y1,ny)
         need(1<=top<=5 and -2<=bot<=-.1 and 5<=feed<=20,"Z haut 1 à 5 ; Z bas −2 à −0,1 ; avance 5 à 20.")
         need((x1-x0)/(nx-1)<=15 and (y1-y0)/(ny-1)<=15,"Maillage trop lâche : espacement maximum 15 mm.")
@@ -788,7 +869,7 @@ class App:
             g=GRBL(FakeTransport(),self.log,self.cancel)
             try:
                 g.connect();g.home();g.probe_verified=True
-                m=g.scan(*cfg,on_point=lambda *a:self.events.put(("point",*a)));m["program_digest"]=self.program.digest;return m
+                m=g.scan(*cfg,on_point=lambda *a:self.events.put(("point",*a)));m["program_digest"]=self.program.digest;m["project_digest"]=project_key(self.program);return m
             finally:g.close()
         self.begin("Simulation",fn)
     def stop(self):
@@ -879,7 +960,7 @@ class App:
                     if name=="Jog maintien":self.release_hold();self.hold_widget=None
                     if name=="Connexion réelle":self.g=result;self.homed=False;self.probe_ok=False
                     elif name=="Homing":self.homed=True;self.probe_ok=False
-                    elif name=="Zéro Z":self.tabs.select(1)
+                    elif name=="Zéro Z":self.measure=None;self.stats=None;self.ref_preview=[];self.map_matches=False;self.tabs.select(1);self.recalc();self.draw()
                     elif name=="Gravure réelle":
                         self.mapkind.set("PASSE TERMINÉE — CONTRÔLE COURT AVANT REPASSE")
                         self.live_map=True
@@ -964,7 +1045,7 @@ class App:
         if m:
             xs=m["x"];ys=m["y"];zs=m["z"]
         else:
-            x0,x1,y0,y1=self.program.bounds
+            x0,x1,y0,y1=board_bounds(self.program) if self.full_board.get() else self.program.bounds
             try:nx=int(self.nx.get());ny=int(self.ny.get());xs=axis(x0,x1,nx);ys=axis(y0,y1,ny)
             except Exception:xs=[x0,x1];ys=[y0,y1]
             zs=[[None]*len(xs) for _ in ys]
@@ -1038,7 +1119,7 @@ class App:
         if not self.program:
             c.create_text(w/2,h/2,text="Ouvrir un NC pour afficher le parcours",fill=MUTED,font=("Segoe UI",11),width=max(160,w-40))
             return
-        x0,x1,y0,y1=self.program.bounds
+        x0,x1,y0,y1=board_bounds(self.program)
         scale=min(max(1,w-100)/max(x1-x0,.001),max(1,h-80)/max(y1-y0,.001))
         xl=(w-(x1-x0)*scale)/2;yb=(h+(y1-y0)*scale)/2
         def xy(x,y):return xl+(x-x0)*scale,yb-(y-y0)*scale
@@ -1053,7 +1134,19 @@ class App:
             elif l.kind=="cut" and path:path+=list(xy(l.x,l.y))
             elif l.kind=="retract":trace();path=[]
         trace()
-        c.create_text(12,13,text="NC isolation original · mm",fill=MUTED,anchor="w",font=("Segoe UI",9))
+        # Original tool centre paths for all loaded jobs, separate from Z compensation.
+        visible=set()
+        for f in self.program.finishes:
+            if f.mode=="outline":
+                for a,b in f.segments:
+                    if (a,b) not in visible:
+                        c.create_line(*xy(*a),*xy(*b),fill="#90a5b8",dash=(4,3),width=1.2)
+                        visible.add((a,b))
+            else:
+                for x,y in set(f.points):
+                    cx,cy=xy(x,y);r=max(1.7,f.diameter*scale/2)
+                    c.create_oval(cx-r,cy-r,cx+r,cy+r,outline="#f2bc78",width=1)
+        c.create_text(12,13,text="NC originaux · isolation / perçages / contours · mm",fill=MUTED,anchor="w",font=("Segoe UI",9))
         c.create_text(xl,yb+15,text="X {:.1f}".format(x0),fill=MUTED,anchor="w",font=("Consolas",9))
         c.create_text(xy(x1,y0)[0],yb+15,text="{:.1f}".format(x1),fill=MUTED,anchor="e",font=("Consolas",9))
         c.create_text(xl-4,xy(x0,y1)[1]-10,text="Y {:.1f}".format(y1),fill=MUTED,anchor="w",font=("Consolas",9))

@@ -36,13 +36,20 @@ def last_depth(m):
 def validate_reuse(p,m):
     validate_grid(m)
     expected=(m['x'][0],m['x'][-1],m['y'][0],m['y'][-1])
-    from finishing import covers, KNOWN, is_carrefour, GENTLE_SKIN_NAME, OUTLINE, edge_values
+    from finishing import covers, project_key, finish_by_digest, edge_values
+    if 'project_digest' in m:
+        need(m['project_digest']==project_key(p),'Les opérations NC ne correspondent pas au projet de la carte.')
+    # Legacy maps remain usable after the same project files are loaded.
+    for digest in m.get('done_finish',[]):
+        need(finish_by_digest(p,digest) is not None,'Opération historique absente du projet.')
     if m.get('recovery_drill'):
-        need(is_carrefour(p) and m['recovery_drill'] in {v[0] for v in KNOWN.values() if v[2]>0}, 'Identité de reprise invalide.')
+        f=finish_by_digest(p,m['recovery_drill'])
+        need(f is not None and f.mode=='drill','Identité de reprise invalide.')
     if m.get('recovery_outline'):
-        need(is_carrefour(p) and m['recovery_outline']==KNOWN[GENTLE_SKIN_NAME][0] and not m.get('recovery_drill'),
+        f=finish_by_digest(p,m['recovery_outline'])
+        need(f is not None and f.gentle and f.skin and not m.get('recovery_drill'),
              'Identité de reprise contour invalide.')
-        if not covers(m,OUTLINE):edge_values(m)
+        if not covers(m,f.bounds):edge_values(m,f.bounds)
     need(not m.get('outline_done') and not m.get('interrupted'), 'Carte terminée ou usinage interrompu : ne pas réutiliser.')
     need(covers(m,p.bounds) if 'program_digest' in m else all(abs(a-b)<=1e-6 for a,b in zip(expected,p.bounds)), 'La carte ne correspond pas à la zone du NC original.')
     if 'program_digest' in m:
@@ -54,6 +61,29 @@ def validate_reuse(p,m):
     need(all(b-a<=15+EPS for ar in (m['x'],m['y']) for a,b in zip(ar,ar[1:])), 'Maillage trop lâche.')
     last_depth(m)
     return m
+
+
+def rebind_project(old,new,m):
+    """Reuse an existing measured surface when the user explicitly changes NC operations.
+    No motion, no geometry change, no extrapolation, no loss of recorded work.
+    Caller must invalidate the live reference and recheck before further machining.
+    """
+    import copy
+    from finishing import covers,board_bounds,project_key
+    validate_reuse(old,m)
+    need(old.digest==new.digest and covers(m,board_bounds(new)),
+         'Les nouvelles opérations dépassent le maillage existant.')
+    need(not m.get('recovery_drill') and not m.get('recovery_outline'),
+         'Finir la reprise avant de modifier le projet.')
+    need(all(f in new.finishes for f in old.finishes if f.digest in m.get("done_finish",[])),
+         "Une opération déjà usinée a été modifiée.")
+    candidate=copy.deepcopy(m);candidate['project_digest']=project_key(new)
+    # Any old supplementary edge map is revalidated against the actual outline
+    # or discarded when the full rectangular surface already covers all jobs.
+    candidate.pop('edge_map',None)
+    validate_reuse(new,candidate)
+    reference_points(new,candidate)
+    return candidate
 
 
 def _segment_distance2(x,y,a,b):
@@ -75,19 +105,19 @@ def reference_points(p,m):
         elif l.kind=='retract':prev=None
     need(segments,'Pas de trajectoire de gravure.')
     # Protect every planned drill site even if it was drilled outside NicoPCB.
-    from finishing import is_carrefour, KNOWN, load_finish, OUTLINE
-    holes=list(m.get('drilled_points',[]))
-    if is_carrefour(p):
-        for name in KNOWN:
-            f=load_finish(name)
-            if f.mode=='drill':holes.extend(f.points)
+    from finishing import finish_by_digest
+    holes=[(a,b,1.5) for a,b in m.get('drilled_points',[])]
+    for f in p.finishes:
+        if f.mode=='drill':holes.extend((a,b,max(1.5,f.diameter/2+.5)) for a,b in set(f.points))
+    outline=finish_by_digest(p,m.get('recovery_outline'))
     candidates=[]
     for j,y in enumerate(m['y']):
         for i,x in enumerate(m['x']):
-            if m.get('recovery_outline') and not (OUTLINE[0]+2<=x<=OUTLINE[1]-2 and OUTLINE[2]+2<=y<=OUTLINE[3]-2):
+            if outline and not (outline.bounds[0]+2<=x<=outline.bounds[1]-2 and outline.bounds[2]+2<=y<=outline.bounds[3]-2):
                 continue
             near=min(_segment_distance2(x,y,a,b) for a,b in segments)
-            if near>=CLEARANCE**2-EPS and all((x-a)**2+(y-b)**2>=1.5**2 for a,b in holes):candidates.append((x,y,m['z'][j][i],near))
+            if outline and any(_segment_distance2(x,y,a,b)<(outline.diameter/2+1)**2 for a,b in outline.segments):continue
+            if near>=CLEARANCE**2-EPS and all((x-a)**2+(y-b)**2>=r**2 for a,b,r in holes):candidates.append((x,y,m['z'][j][i],near))
     need(candidates,'Aucun point mesuré à 1 mm des sillons : conserver du cuivre libre et refaire une carte sur une plaque neuve.')
     # Farthest from cuts first, then spread over the field.
     chosen=[max(candidates,key=lambda q:q[3])];candidates.remove(chosen[0])

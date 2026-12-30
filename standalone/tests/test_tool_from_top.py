@@ -4,7 +4,8 @@ import re
 import unittest
 from test_controller import mapped, SRC
 from autolevel_core import SafetyError, parse_program, MARGIN
-from finishing import KNOWN, load_finish
+from finishing import load_finish
+from fixture_finishes import KNOWN
 from controller import tool_search_window
 from multipass import reference_points
 

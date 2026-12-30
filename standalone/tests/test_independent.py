@@ -2,7 +2,8 @@ import threading
 import unittest
 from test_controller import mapped,SRC,setup
 from autolevel_core import parse_program,SafetyError
-from finishing import KNOWN,load_finish,OUTLINE
+from finishing import load_finish
+from fixture_finishes import KNOWN,OUTLINE
 from multipass import reference_points
 
 class IndependentTests(unittest.TestCase):

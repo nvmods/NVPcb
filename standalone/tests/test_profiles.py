@@ -2,7 +2,8 @@ import unittest
 from test_controller import mapped,SRC
 from autolevel_core import parse_program,SafetyError
 from controller import MapCheckError,FINISH_TOL
-from finishing import KNOWN,load_finish
+from finishing import load_finish
+from fixture_finishes import KNOWN
 from multipass import reference_points
 
 class ProfileTests(unittest.TestCase):

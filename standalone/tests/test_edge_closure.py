@@ -2,7 +2,8 @@ import unittest
 from test_controller import mapped,SRC
 from autolevel_core import SafetyError,parse_program
 from controller import MapCheckError,EDGE_DRIFT_TOL,TOL
-from finishing import SKIN_NAME,load_finish,compile_finish
+from finishing import load_finish,compile_finish
+from fixture_finishes import SKIN_NAME
 from multipass import reference_points
 
 class EdgeClosureTests(unittest.TestCase):

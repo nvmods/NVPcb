@@ -4,7 +4,8 @@ import unittest
 from test_controller import mapped,SRC
 from autolevel_core import SafetyError,parse_program
 from controller import Controller
-from finishing import SKIN_NAME,GENTLE_SKIN_NAME,THROUGH_NAME,KNOWN,load_finish,compile_finish,surface,OUTLINE
+from finishing import load_finish,compile_finish,surface
+from fixture_finishes import SKIN_NAME,GENTLE_SKIN_NAME,THROUGH_NAME,KNOWN,OUTLINE
 from multipass import reference_points
 
 class GentleOutlineTests(unittest.TestCase):

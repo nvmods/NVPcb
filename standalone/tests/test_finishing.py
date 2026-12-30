@@ -5,7 +5,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from test_controller import mapped,SRC
 from autolevel_core import parse_program,SafetyError
-from finishing import KNOWN,SKIN_NAME,GENTLE_SKIN_NAME,load_finish,compile_finish,edge_nodes,OUTLINE,covers
+from finishing import load_finish,compile_finish,edge_nodes,covers
+from fixture_finishes import KNOWN,SKIN_NAME,GENTLE_SKIN_NAME,OUTLINE
 from multipass import reference_points,at_depth
 
 class FinishTests(unittest.TestCase):

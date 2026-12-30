@@ -3,7 +3,8 @@ import unittest
 from dataclasses import replace
 from test_controller import mapped,SRC
 from autolevel_core import SafetyError,parse_program
-from finishing import SKIN_NAME,THROUGH_NAME,load_finish,compile_finish,surface
+from finishing import load_finish,compile_finish,surface
+from fixture_finishes import SKIN_NAME,THROUGH_NAME
 from multipass import reference_points
 
 class SkinTests(unittest.TestCase):

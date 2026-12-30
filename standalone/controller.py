@@ -7,7 +7,8 @@ import copy
 import re
 import time
 from multipass import (TOL, MAX_INCREMENT, at_depth, last_depth, validate_reuse, reference_points)
-from finishing import covers, edge_nodes, edge_values, compile_finish, is_carrefour, KNOWN, SKIN_NAME, GENTLE_SKIN_NAME, load_finish
+from finishing import (covers, edge_nodes, edge_values, compile_finish, validate_member,
+                       project_key, finish_by_digest, recovery_outline)
 from grbl import GRBL, FakeTransport, triplet
 from autolevel_core import (SafetyError, need, fmt, check_machine,
                             work_to_machine, compile_program, validate_grid, MARGIN)
@@ -27,7 +28,7 @@ TOOL_SEARCH_MIN=20.0
 # Coarse detection never contributes to the precision reference.
 TOOL_COARSE_STOP_MAX=.25
 TOOL_COARSE_WINDOW=.25
-FINISH_DIGESTS={v[0] for v in KNOWN.values()}
+
 
 class MapCheckError(SafetyError):
     """Completed, safely retracted measurement rejected on accuracy alone."""
@@ -253,6 +254,67 @@ class Controller(GRBL):
         need('P' not in s['pins'],'Le palpeur reste actif après dégagement.')
         return hit[2]
 
+    def _top_contacts(self,top,bottom,search_feed,feed):
+        """One coarse G38.2 from homing height, then three fine contacts."""
+        need(math.isfinite(search_feed) and TOOL_SEARCH_MIN<=search_feed<=TOOL_SEARCH_MAX
+             and search_feed<=self.settings[112], 'Avance de recherche hors profil Z.')
+        need(math.isfinite(feed) and 5<=feed<=15,'Avance précise 5 à 15 mm/min.')
+        check_machine(top,self.travel,'Z haut outil')
+        check_machine((top[0],top[1],bottom),self.travel,'Fin recherche outil')
+        need(top[2]-bottom>=.10,'Fenêtre de recherche Z insuffisante.')
+        r=self.move('G0 Z'+fmt(top[2]-self.offset[2]),top)
+        need('P' not in r['pins'],'Palpeur actif à Z haut.')
+        try:
+            first=self._probe_at(top,top[2]-bottom,search_feed,retract=1.,coarse=True)
+        except SafetyError as e:
+            if 'ALARM:5' in str(e):
+                self.log('Recherche sans contact dans la fenêtre ; aucun nouveau mouvement automatique.')
+            raise
+        near=(top[0],top[1],min(top[2],first+1.))
+        short_floor=max(bottom,first-TOOL_COARSE_WINDOW)
+        self.log('Contact initial Z machine {:.4f} ; trois contacts précis à F{:.1f}.'.format(first,feed))
+        samples=[self._probe_at(near,near[2]-short_floor,feed) for _ in range(3)]
+        need(all(abs(v-first)<=TOOL_COARSE_WINDOW+1e-8 for v in samples),
+             'Contact de recherche non confirmé dans la fenêtre locale.')
+        self.log('Mesures précises : '+', '.join(fmt(v) for v in samples))
+        need(max(samples)-min(samples)<=TOL+1e-8,'Outil : contact non répétable.')
+        return samples
+
+    def zero_z_from_top(self,distance=30.,feed=10.,search_feed=TOOL_SEARCH_FEED):
+        """Initial direct copper zero, at current XY, no saved map or previous Z needed."""
+        need(not self.tool_pending,'Annuler la référence outil en attente avant un nouveau zéro.')
+        need(self.xy_ready and self.probe_verified,'Définir XY et tester la continuité d’abord.')
+        need(math.isfinite(distance) and distance>=.5,'Course de recherche minimum 0,5 mm.')
+        need(math.isfinite(search_feed) and TOOL_SEARCH_MIN<=search_feed<=TOOL_SEARCH_MAX
+             and search_feed<=self.settings[112] and math.isfinite(feed) and 5<=feed<=15,
+             'Avances de recherche ou précision invalides.')
+        start=self.ready_position();high=-self.settings[27]
+        bottom=max(-self.travel[2]+MARGIN+.05,high-distance)
+        top=(start[0],start[1],high)
+        check_machine(top,self.travel,'Z haut initial')
+        check_machine((top[0],top[1],bottom),self.travel,'Fin recherche Z initiale')
+        need(high-bottom>=.5,'Course Z insuffisante.')
+        self.invalidate_map();self.z_ready=False;self.tool_digest=None;self.moving=True
+        try:
+            self.cmd('G21 G90 G17 G94 G54');self.cmd('M5')
+            self.log('Z cuivre depuis Z haut machine {:.3f}, limite {:.3f}, F{:.1f}, course {:.3f} mm.'.format(high,bottom,search_feed,high-bottom))
+            samples=self._top_contacts(top,bottom,search_feed,feed)
+            ref=sorted(samples)[1]
+            target=max(ref+2,min(high,samples[0]+1))
+            need(target<=high+1e-7,'Dégagement 2 mm indisponible après contact.')
+            check_machine((top[0],top[1],target),self.travel,'Dégagement après zéro Z')
+            self.cmd('G10 L2 P1 Z'+fmt(ref))
+            off=self.read_offsets()
+            need(same(off,(self.offset[0],self.offset[1],ref),.001),'Zéro Z non confirmé.')
+            self.offset=off
+            self.move('G0 Z'+fmt(target-off[2]),(top[0],top[1],target))
+            self.z_ready=True;self.tool_digest='isolation'
+            self.log('Z cuivre = 0 (contact direct) depuis Z haut ; G54 XY conservé.')
+            return self.snapshot()
+        except Exception:
+            self.emergency();raise
+        finally:self.moving=False
+
     def zero_z(self,distance=2,feed=10):
         need(not self.tool_pending,'Utiliser Palper nouvel outil, pas le zéro Z classique.')
         need(self.xy_ready and self.probe_verified,'Définir XY et tester la continuité d’abord.')
@@ -286,7 +348,7 @@ class Controller(GRBL):
         need(b[0]<=p[0] and b[1]>=p[1] and b[2]<=p[2] and b[3]>=p[3],'Zone de scan insuffisante.')
         self.invalidate_map();self.tool_digest=None
         m=super().scan(*cfg,on_point=on_point)
-        m['program_digest']=program.digest; m['settings']={str(k):v for k,v in self.settings.items()};m['last_depth']=0.0
+        m['program_digest']=program.digest; m['project_digest']=project_key(program); m['settings']={str(k):v for k,v in self.settings.items()};m['last_depth']=0.0
         self.live_map=m; self.map_digest=program.digest; self.map_settings=dict(self.settings);self.reference_ok=True;self.reference_profile='isolation'
         return m
 
@@ -295,11 +357,11 @@ class Controller(GRBL):
         Profile is bound to the selected, referenced tool; a finishing
         validation can never be used to authorize fine engraving.
         """
-        profile=profile or ('finish' if self.tool_digest in FINISH_DIGESTS else 'isolation')
+        profile=profile or ('finish' if finish_by_digest(program,self.tool_digest) is not None else 'isolation')
         need(profile in ('isolation','finish'),'Profil de contrôle inconnu.')
         need(not m.get('recovery_drill') or (profile=='finish' and self.tool_digest==m['recovery_drill']),'Reprise réservée au foret sélectionné.')
         need(not m.get('recovery_outline') or (profile=='finish' and self.tool_digest==m['recovery_outline']),'Reprise réservée au contour doux.')
-        need(profile!='finish' or self.tool_digest in FINISH_DIGESTS,'Référencer un outil de finition avant le contrôle finition.')
+        need(profile!='finish' or finish_by_digest(program,self.tool_digest) is not None,'Référencer un outil de finition avant le contrôle finition.')
         tolerance=FINISH_TOL if profile=='finish' else TOL
         need(self.homed and self.probe_verified and not self.tool_pending,'Homing, test de continuité et outil référencé requis.')
         validate_reuse(program,m)
@@ -346,7 +408,7 @@ class Controller(GRBL):
                 self.log('Carte non validée : Z dégagé, broche arrêtée, G54 contrôlé. Pas de reset.')
                 raise MapCheckError('Carte refusée ({}): écart {:.3f} mm, dispersion {:.3f} mm, répétabilité {:.3f} mm. Limites {:.3f} / {:.3f} mm. Vérifier fixation, cuivre et mécanique.'.format(profile,max_error,spread,worst_repeat,tolerance,TOL))
             self.xy_ready=True; self.z_ready=True;self.live_map=m;self.map_digest=program.digest;self.map_settings=dict(settings);self.reference_ok=True;self.reference_profile=profile
-            m['program_digest']=program.digest;m['settings']={str(k):v for k,v in settings.items()};m['last_depth']=last_depth(m)
+            m['program_digest']=program.digest;m['project_digest']=project_key(program);m['settings']={str(k):v for k,v in settings.items()};m['last_depth']=last_depth(m)
             self.log('Carte revalidée {} : {} points / {} contacts, écart maximal {:.4f} mm (limite {:.3f}). Aucun zéro modifié.'.format(profile,len(points),2*len(points),max_error,tolerance))
             return m
         except MapCheckError:
@@ -370,22 +432,20 @@ class Controller(GRBL):
              'Reprise de perçage en attente : terminer uniquement le diamètre sélectionné.')
 
         need(not m.get('recovery_outline') or (finish is not None and finish.gentle and finish.digest==m['recovery_outline']),
-             'Reprise de contour en attente : utiliser uniquement le contour doux 08.')
+             'Reprise de contour en attente : utiliser uniquement le contour doux validé.')
 
     def recover_outline(self,program,m,confirmed=False,keep_tool=True):
         """Operator-confirmed first-pass recovery, retaining the measured surface.
         No motion, new Z zero or perimeter measurements are performed here.
         A short control at intact interior copper nodes is required before cutting.
         """
-        need(confirmed and is_carrefour(program) and m.get('interrupted') is True
+        need(confirmed and m.get('interrupted') is True
              and not m.get('outline_done') and not m.get('recovery_drill'),
              'Reprise contour : confirmer le premier passage interrompu et la fixation intacte.')
         need(m.get('program_digest')==program.digest and 'settings' in m,'Identité de la carte requise.')
         tag=m.get('interrupted_job')
-        need(tag in ({'mode':'outline','digest':KNOWN[SKIN_NAME][0]},
-                     {'mode':'outline','digest':KNOWN[GENTLE_SKIN_NAME][0]}),
-             'Reprise uniquement du détourage avec peau 07 ou 08.')
-        f=load_finish(GENTLE_SKIN_NAME)
+        need(isinstance(tag,dict) and tag.get('mode')=='outline','Interruption contour non identifiée.')
+        f=recovery_outline(program,tag.get('digest'))
         candidate=copy.deepcopy(m)
         candidate.pop('interrupted');candidate.pop('interrupted_job',None)
         candidate['recovery_outline']=f.digest
@@ -402,8 +462,9 @@ class Controller(GRBL):
         Keep the source interrupted map intact; the returned copy is restricted
         to this drill until a new reference and a successful full operation.
         """
-        need(confirmed and is_carrefour(program) and finish.mode=='drill',
-             'Reprise : confirmation physique et perçage Carrefour requis.')
+        need(confirmed and finish.mode=='drill',
+             'Reprise : confirmation physique et perçage du projet requis.')
+        validate_member(program,finish)
         need(m.get('interrupted') is True and not m.get('outline_done'),
              'Seule une carte interrompue avant détourage est récupérable.')
         need(m.get('program_digest')==program.digest and 'settings' in m,
@@ -412,8 +473,8 @@ class Controller(GRBL):
         if tag is not None:
             need(tag=={'mode':'drill','digest':finish.digest},'L’interruption ne correspond pas à ce perçage.')
         else:
-            need(legacy_first_hole and finish.name=='03_Percage_0p9mm_PCB1p6.nc',
-                 'Ancienne carte sans type d’interruption : seule la reprise documentée R05 du premier trou Ø0,9 est autorisée.')
+            need(legacy_first_hole and finish==next((f for f in program.finishes if f.mode=='drill'),None),
+                 'Ancienne carte sans type d’interruption : seul le premier perçage du projet avec confirmation explicite est autorisé.')
         self._recovery_tool(m,finish)
         candidate=copy.deepcopy(m)
         candidate.pop('interrupted');candidate.pop('interrupted_job',None)
@@ -425,7 +486,7 @@ class Controller(GRBL):
 
     def prepare_tool(self,program,m,finish=None):
         self._recovery_tool(m,finish)
-        need(finish is None or is_carrefour(program),'Carte Carrefour requise.')
+        validate_member(program,finish)
         p=self._check_saved(program,m,allow_z=True)
         x,y,z=reference_points(program,m)[0]
         off=self.offset;high=-self.settings[27]
@@ -448,7 +509,7 @@ class Controller(GRBL):
         XY, travel, GRBL settings and the saved surface must still match.
         """
         self._recovery_tool(m,finish)
-        need(finish is None or is_carrefour(program),'Carte Carrefour requise.')
+        validate_member(program,finish)
         start=self._check_saved(program,m,allow_z=True)
         points=reference_points(program,m)
         hit=next((q for q in points if same(start[:2],(q[0]+self.offset[0],q[1]+self.offset[1]),.02)),None)
@@ -474,6 +535,9 @@ class Controller(GRBL):
              'Tester les clips ; marge outil >=0,5 mm dans la course Z (ou recherche courte 0,1–3 mm), avance fine 5–15.')
         need(not from_top or (math.isfinite(search_feed) and TOOL_SEARCH_MIN<=search_feed<=TOOL_SEARCH_MAX),
              'Avance première recherche : {:.0f}–{:.0f} mm/min.'.format(TOOL_SEARCH_MIN,TOOL_SEARCH_MAX))
+        if finish is None and not use_current and self.tool_pending and self.tool_pending[3]!='isolation':
+            finish=finish_by_digest(program,self.tool_pending[3])
+        validate_member(program,finish)
         if finish is not None or use_current or from_top:
             # Re-arm from the real position even if a forgotten previous workflow
             # had a different pending diameter; exact XY will be checked.
@@ -500,25 +564,8 @@ class Controller(GRBL):
         try:
             self.cmd('G21 G90 G17 G94 G54');self.cmd('M5')
             if from_top:
-                r=self.move('G0 Z'+fmt(high-self.offset[2]),top)
-                need('P' not in r['pins'],'Palpeur actif à Z haut.')
                 self.log('Recherche outil depuis Z machine {:.3f}, limite {:.3f}, F{:.1f}, course {:.3f} mm. Ancien contact {:.3f}.'.format(high,bottom,search_feed,high-bottom,old_contact))
-                # Faster detection only: never use the coarse hit to calculate
-                # G54 or include it in the fine repeatability comparison.
-                # All descent is contact-controlled G38.2; no blind rapid.
-                try:
-                    first=self._probe_at(top,high-bottom,search_feed,retract=1.,coarse=True)
-                except SafetyError as e:
-                    if 'ALARM:5' in str(e):
-                        self.log('Recherche sans contact dans la fenêtre. Pas de timeout ni nouvelle descente automatique. Vérifier course Z réelle, sortie du foret et continuité sur ce point de cuivre.')
-                    raise
-                near=(top[0],top[1],min(high,first+1.))
-                short_floor=max(bottom,first-TOOL_COARSE_WINDOW)
-                self.log('Contact initial Z machine {:.4f} ; trois contacts précis à F{:.1f}.'.format(first,feed))
-                samples=[self._probe_at(near,near[2]-short_floor,feed) for _ in range(3)]
-                need(all(abs(v-first)<=TOOL_COARSE_WINDOW+1e-8 for v in samples),
-                     'Contact de recherche non confirmé dans la fenêtre locale.')
-                self.log('Mesures précises : '+', '.join(fmt(v) for v in samples))
+                samples=self._top_contacts(top,bottom,search_feed,feed)
             else:
                 samples=[self._probe_at(start,distance,feed) for _ in range(3)]
             need(max(samples)-min(samples)<=TOL+1e-8,'Nouvel outil : contact non répétable.')
@@ -526,6 +573,7 @@ class Controller(GRBL):
             candidate=copy.deepcopy(m);candidate['offset'][2]=newz
             validate_grid(candidate)
             compile_program(at_depth(program,max(.005,last_depth(m) or abs(program.depth))),candidate)
+            if finish is not None and covers(candidate,finish.bounds):compile_finish(finish,candidate)
             self.cmd('G10 L2 P1 Z'+fmt(newz));off=self.read_offsets()
             need(same(off,(self.offset[0],self.offset[1],newz),.001),'G54 Z non confirmé.')
             self.offset=off;m['offset']=list(off);self.tool_digest=self.tool_pending[3];self.tool_pending=None
@@ -534,11 +582,15 @@ class Controller(GRBL):
         finally:self.moving=False
         return self.recheck_map(program,m)
 
-    def measure_edges(self,program,m,on_progress=lambda *a:None):
+    def measure_edges(self,program,m,on_progress=lambda *a:None,finish=None):
         need(not m.get('recovery_drill') and not m.get('recovery_outline'),'Ne pas repalper un contour déjà usiné.')
-        need(is_carrefour(program) and self.reference_ok and self.live_map is m and self.probe_verified and not self.tool_pending,'Carte Carrefour revalidée et clips requis.')
+        need(self.reference_ok and self.live_map is m and self.probe_verified and not self.tool_pending,'Carte revalidée et clips requis.')
+        finish=finish or finish_by_digest(program,self.tool_digest)
+        need(finish is not None and finish.mode=='outline' and finish.rectangular,'Choisir un contour rectangulaire ; sinon maillage complet requis.')
+        validate_member(program,finish)
+        need(self.tool_digest==finish.digest,'Référencer cet outil de contour.')
         p=self._check_saved(program,m);off=self.offset
-        nodes=edge_nodes();top=max(m['top'],max(v for row in m['z'] for v in row)+2)
+        nodes=edge_nodes(finish.bounds);top=max(m['top'],max(v for row in m['z'] for v in row)+2)
         bottom=m['bottom'];transit=max(p[2]-off[2],top)
         for x,y in nodes:
             for z in (transit,top,bottom):check_machine(work_to_machine((x,y,z),off),self.travel,'Palpage contour')
@@ -571,7 +623,7 @@ class Controller(GRBL):
                         self.z_ready=False
                         self.log('Contour refusé : Z dégagé, broche arrêtée, G54 contrôlé. Pas de reset.')
                         raise MapCheckError('Dérive du contour {:+.4f} mm (limite ±{:.3f}). Vérifier la fixation et le cuivre de contrôle ; recontrôler la carte puis relancer le contour.'.format(drift,EDGE_DRIFT_TOL))
-            candidate=dict(m,edge_map=pts);edge_values(candidate)
+            candidate=dict(m,edge_map=pts);edge_values(candidate,finish.bounds)
             m['edge_map']=pts
             on_progress(len(nodes)+1,len(nodes)+1)
             self.log('Complément contour enregistré : {} points.'.format(len(pts)))
@@ -582,12 +634,13 @@ class Controller(GRBL):
         finally:self.moving=False
 
     def run_finish(self,program,f,m,dry=False,on_progress=lambda *a:None,allow_unrecorded=False,allow_repeat=False):
-        need(is_carrefour(program) and self.reference_ok and self.reference_profile in ('isolation','finish') and self.live_map is m and not self.tool_pending,'Carte Carrefour revalidée requise.')
+        validate_member(program,f)
+        need(self.reference_ok and self.reference_profile in ('isolation','finish') and self.live_map is m and not self.tool_pending,'Carte du projet revalidée requise.')
         self._check_saved(program,m)
         need(last_depth(m)>0 or dry or allow_unrecorded,'Isolation non enregistrée : confirmer que ce perçage/détourage est voulu.')
         need(self.tool_digest==f.digest,'Référencer le nouvel outil pour cette opération.')
         need(f.digest not in m.get('done_finish',[]) or dry or allow_repeat,'Opération déjà terminée : confirmation explicite requise.')
-        if f.mode=='outline':need(len(m.get('done_finish',[]))>=3 or dry or allow_unrecorded,'Détourage avant perçages non enregistrés : confirmation explicite requise.')
+        if f.mode=='outline':need(all(o.digest in m.get('done_finish',[]) for o in program.finishes if o.mode=='drill') or dry or allow_unrecorded,'Détourage avant perçages non enregistrés : confirmation explicite requise.')
         self._recovery_tool(m,f)
         text,stats=compile_finish(f,m)
         result=self._execute(text,stats,f.points[0],dry,on_progress,m,
@@ -651,6 +704,7 @@ class Controller(GRBL):
         raise SafetyError('Attente Idle trop longue.')
 
     def run_job(self,program,m,dry=False,on_progress=lambda *a:None,depth=None,allow_after_drill=False,allow_repeat=False):
+        validate_reuse(program,m)
         need(not m.get('recovery_drill') and not m.get('recovery_outline'),'Terminer la reprise avant la gravure.')
         need(self.xy_ready and self.z_ready and self.homed,'Préparation incomplète.')
         need(m is self.live_map and program.digest==self.map_digest,'Une carte de cette session et de ce NC est requise.')
